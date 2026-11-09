@@ -1,0 +1,108 @@
+import sys
+import time
+import random
+import numpy as np
+from pathlib import Path
+
+ENGINE_DIR = Path(__file__).resolve().parent.parent / "berkeley_engine"
+sys.path.insert(0, str(ENGINE_DIR))
+
+import layout as berkeley_layout
+import pacman as berkeley_pacman
+import ghostAgents
+import textDisplay
+from config import TIME_BUDGET_MS, EVAL_EPISODES
+from experiments.telemetry import TelemetryLogger
+
+
+class TimedAgentWrapper:
+    __slots__ = ('agent', 'dt_ms_list', 'violations')
+
+    def __init__(self, agent):
+        self.agent = agent
+        self.dt_ms_list = []
+        self.violations = 0
+
+    def registerInitialState(self, state):
+        self.dt_ms_list.clear()
+        self.violations = 0
+        if hasattr(self.agent, 'registerInitialState'):
+            self.agent.registerInitialState(state)
+
+    def getAction(self, state):
+        t0 = time.perf_counter()
+        action = self.agent.get_action(state) if hasattr(self.agent, 'get_action') else self.agent.getAction(state)
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        self.dt_ms_list.append(dt_ms)
+        if dt_ms > TIME_BUDGET_MS:
+            self.violations += 1
+        return action
+
+
+def load_berkeley_layout(layout_name: str):
+    # Cari langsung di berkeley_engine/layouts/<layout_name>.lay
+    lay_file = ENGINE_DIR / "layouts" / f"{layout_name}.lay"
+    if lay_file.exists():
+        with open(lay_file, "r") as f:
+            return berkeley_layout.Layout([line.strip() for line in f])
+    # Fallback ke fungsi standar Berkeley
+    return berkeley_layout.getLayout(layout_name)
+
+
+def run_benchmark(agent_factory, agent_name: str, layout_name: str, 
+                  num_episodes: int = EVAL_EPISODES, base_seed: int = 1000) -> dict:
+    lay = load_berkeley_layout(layout_name)
+    if lay is None:
+        raise ValueError(f"File '{ENGINE_DIR / 'layouts' / (layout_name + '.lay')}' tidak ditemukan.")
+
+    logger = TelemetryLogger(agent_name, layout_name)
+    display = textDisplay.NullGraphics()
+    rules = berkeley_pacman.ClassicGameRules(timeout=30)
+
+    for ep in range(num_episodes):
+        seed = base_seed + ep
+        random.seed(seed)
+        np.random.seed(seed)
+
+        raw_agent = agent_factory()
+        pac_agent = TimedAgentWrapper(raw_agent)
+        ghosts = [ghostAgents.RandomGhost(i + 1) for i in range(lay.getNumGhosts())]
+
+        game = rules.newGame(lay, pac_agent, ghosts, display, quiet=True, catchExceptions=False)
+        game.run()
+
+        steps = len(pac_agent.dt_ms_list)
+        score = game.state.getScore()
+        win = game.state.isWin()
+
+        logger.log_episode(
+            ep_id=ep,
+            seed=seed,
+            cum_reward=float(score),
+            score=score,
+            win=win,
+            steps=steps,
+            dt_ms_list=pac_agent.dt_ms_list,
+            violations=pac_agent.violations
+        )
+
+    csv_path = logger.export_csv()
+    summary = logger.summary_dict()
+    print(
+        f"[{agent_name} | {layout_name}] Ep: {num_episodes} | "
+        f"Reward: {summary['reward_mean']:.2f} ± {summary['reward_se']:.2f} | "
+        f"Win: {summary['win_rate_pct']:.1f}% | "
+        f"DT (mean/p95/max): {summary['dt_mean_ms']:.3f}/{summary['dt_p95_ms']:.3f}/{summary['dt_max_ms']:.3f} ms | "
+        f"Saved: {csv_path}"
+    )
+    return summary
+
+
+if __name__ == "__main__":
+    class _SmokeRandomAgent:
+        def get_action(self, state):
+            legal = [a for a in state.getLegalPacmanActions() if a != 'Stop']
+            return random.choice(legal) if legal else 'Stop'
+
+    for lay_name in ["smallClassic", "mediumClassic", "originalClassic"]:
+        run_benchmark(_SmokeRandomAgent, "SmokeTest_B1", lay_name, num_episodes=5)
