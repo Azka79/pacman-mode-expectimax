@@ -13,6 +13,7 @@ import ghostAgents
 import textDisplay
 from config import TIME_BUDGET_MS, EVAL_EPISODES
 from experiments.telemetry import TelemetryLogger
+from evaluator.maze_distance import get_maze_distance_cache
 
 
 class TimedAgentWrapper:
@@ -26,6 +27,7 @@ class TimedAgentWrapper:
     def registerInitialState(self, state):
         self.dt_ms_list.clear()
         self.violations = 0
+        get_maze_distance_cache(state)  # Pre-warm BFS cache sebelum episode dimulai
         if hasattr(self.agent, 'registerInitialState'):
             self.agent.registerInitialState(state)
 
@@ -99,17 +101,13 @@ def run_benchmark(agent_factory, agent_name: str, layout_name: str,
 
 
 if __name__ == "__main__":
-    from agents.baselines import (
-        RandomAgent, GreedyAgent, ReflexAgent, BehaviorTreeAgent, FixedExpectimaxAgent
-    )
+    from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
 
-    baselines = [
-        ("B1_Random", RandomAgent),
-        ("B2_Greedy", GreedyAgent),
-        ("B3_Reflex", ReflexAgent),
-        ("B4_BehaviorTree", BehaviorTreeAgent),
-        ("B5_ExpectimaxD2", lambda: FixedExpectimaxAgent(depth=2)),
+    configs = [
+        ("E1_NoFSM_Manual_D2", lambda: FSMGuidedExpectimaxAgent(depth=2, use_fsm=False)),
+        ("E2_P1_WithFSM_Manual_D2", lambda: FSMGuidedExpectimaxAgent(depth=2, use_fsm=True)),
     ]
 
-    for name, factory in baselines:
-        run_benchmark(factory, name, "smallClassic", num_episodes=5)
+    for lay_name in ["smallClassic", "mediumClassic"]:
+        for name, factory in configs:
+            run_benchmark(factory, name, lay_name, num_episodes=10)
