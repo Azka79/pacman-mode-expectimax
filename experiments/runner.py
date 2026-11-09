@@ -103,10 +103,20 @@ def run_benchmark(agent_factory, agent_name: str, layout_name: str,
 if __name__ == "__main__":
     from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
     from agents.mode_guided_expectimax import ModeGuidedAdaptiveExpectimaxAgent
+    from evaluator.manual_evaluator import ManualHeuristicEvaluator
     from evaluator.train_linear import LearnedLinearEvaluator
 
-    configs = [
-        ("E4_P2_Static_Learned_D2", lambda: FSMGuidedExpectimaxAgent(
+    ablation_configs = [
+        ("E1_NoFSM_Manual_D2", lambda: FSMGuidedExpectimaxAgent(
+            evaluator=ManualHeuristicEvaluator(), depth=2, use_fsm=False
+        )),
+        ("E2_P1_WithFSM_Manual_D2", lambda: FSMGuidedExpectimaxAgent(
+            evaluator=ManualHeuristicEvaluator(), depth=2, use_fsm=True
+        )),
+        ("E3_NoFSM_Learned_D2", lambda: FSMGuidedExpectimaxAgent(
+            evaluator=LearnedLinearEvaluator(), depth=2, use_fsm=False
+        )),
+        ("E4_P2_WithFSM_Learned_D2", lambda: FSMGuidedExpectimaxAgent(
             evaluator=LearnedLinearEvaluator(), depth=2, use_fsm=True
         )),
         ("E5_P3_Adaptive_Learned_FSM", lambda: ModeGuidedAdaptiveExpectimaxAgent(
@@ -114,6 +124,12 @@ if __name__ == "__main__":
         )),
     ]
 
+    # Jalankan 25 episode per konfigurasi untuk signifikansi statistik yang lebih kuat
+    NUM_EPS = 25
     for lay_name in ["smallClassic", "mediumClassic"]:
-        for name, factory in configs:
-            run_benchmark(factory, name, lay_name, num_episodes=10)
+        for name, factory in ablation_configs:
+            run_benchmark(factory, name, lay_name, num_episodes=NUM_EPS)
+
+    # Cetak laporan ringkasan statistik akhir
+    from experiments.stat_analysis import analyze_ablation_results
+    analyze_ablation_results()
