@@ -3,29 +3,27 @@ from evaluator.maze_distance import get_maze_distance_cache
 
 FEATURE_NAMES = [
     "bias_w0",
-    "f1_min_active_ghost_dist",
-    "f2_min_pellet_dist",
-    "f3_min_scared_ghost_dist",
-    "f4_remaining_pellets_ratio",
+    "f1_active_ghost_danger",
+    "f2_nearest_pellet_proximity",
+    "f3_scared_ghost_proximity",
+    "f4_eaten_pellets_progress",
     "f5_legal_actions_ratio",
-    "f6_remaining_capsules_ratio",
+    "f6_capsule_proximity",
     "f7_max_scared_timer_ratio",
-    "f8_dead_end_indicator"
+    "f8_dead_end_trap_risk"
 ]
 
 
 class StateFeatureExtractor:
-    __slots__ = ('dist_cache', 'max_dist', 'init_food', 'init_caps')
+    __slots__ = ('dist_cache', 'init_food', 'init_caps')
 
     def __init__(self):
         self.dist_cache = None
-        self.max_dist = 1.0
         self.init_food = 1.0
         self.init_caps = 1.0
 
     def bind_state(self, state):
         self.dist_cache = get_maze_distance_cache(state)
-        self.max_dist = float(self.dist_cache.width + self.dist_cache.height)
         self.init_food = float(max(1, state.getNumFood()))
         self.init_caps = float(max(1, len(state.getCapsules())))
 
@@ -35,7 +33,6 @@ class StateFeatureExtractor:
 
         pac_pos = state.getPacmanPosition()
         ghosts = state.getGhostStates()
-        inv_max_dist = 1.0 / self.max_dist
 
         min_active = 999
         min_scared = 999
@@ -53,22 +50,44 @@ class StateFeatureExtractor:
                 if d < min_active:
                     min_active = d
 
-        f1 = (min_active * inv_max_dist) if min_active < 999 else 1.0
+        # f1: Potensial bahaya hantu aktif (non-linear inverse distance)
+        if min_active <= 1:
+            f1 = 1.0
+        elif min_active <= 5:
+            f1 = 1.0 / float(min_active)
+        else:
+            f1 = 0.0
 
+        # f2: Kedekatan ke pellet terdekat (1 / (d + 1))
         food_list = state.getFood().asList()
         if food_list:
             min_f = min(self.dist_cache.get_distance(pac_pos, fd) for fd in food_list)
-            f2 = min_f * inv_max_dist
+            f2 = 1.0 / (float(min_f) + 1.0)
         else:
-            f2 = 0.0
+            f2 = 1.0
 
-        f3 = (min_scared * inv_max_dist) if min_scared < 999 else 1.0
-        f4 = state.getNumFood() / self.init_food
+        # f3: Kedekatan ke hantu scared
+        f3 = (1.0 / (float(min_scared) + 1.0)) if (min_scared < 999 and max_scared_timer > 1) else 0.0
 
+        # f4: Rasio progres pellet yang sudah dimakan [0 -> 1]
+        f4 = 1.0 - (float(state.getNumFood()) / self.init_food)
+
+        # f5: Mobilitas (jumlah aksi legal)
         legal_count = sum(1 for a in state.getLegalPacmanActions() if a != 'Stop')
         f5 = legal_count * 0.25
-        f6 = len(state.getCapsules()) / self.init_caps
-        f7 = max_scared_timer * 0.025  # 1 / 40.0
-        f8 = 1.0 if legal_count <= 1 else 0.0
+
+        # f6: Kedekatan ke kapsul saat ada kapsul tersedia
+        capsules = state.getCapsules()
+        if capsules:
+            min_c = min(self.dist_cache.get_distance(pac_pos, c) for c in capsules)
+            f6 = 1.0 / (float(min_c) + 1.0)
+        else:
+            f6 = 0.0
+
+        # f7: Sisa waktu scared
+        f7 = max_scared_timer * 0.025
+
+        # f8: Risiko terjebak di jalan buntu saat ada hantu aktif di sekitar (d <= 5)
+        f8 = 1.0 if (legal_count <= 1 and min_active <= 5) else 0.0
 
         return np.array([1.0, f1, f2, f3, f4, f5, f6, f7, f8], dtype=np.float32)

@@ -102,10 +102,22 @@ def run_benchmark(agent_factory, agent_name: str, layout_name: str,
 
 if __name__ == "__main__":
     from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
+    from evaluator.manual_evaluator import ManualHeuristicEvaluator
+    from evaluator.train_linear import LearnedLinearEvaluator
 
     configs = [
-        ("E1_NoFSM_Manual_D2", lambda: FSMGuidedExpectimaxAgent(depth=2, use_fsm=False)),
-        ("E2_P1_WithFSM_Manual_D2", lambda: FSMGuidedExpectimaxAgent(depth=2, use_fsm=True)),
+        ("E1_NoFSM_Manual_D2", lambda: FSMGuidedExpectimaxAgent(
+            evaluator=ManualHeuristicEvaluator(), depth=2, use_fsm=False
+        )),
+        ("E2_P1_WithFSM_Manual_D2", lambda: FSMGuidedExpectimaxAgent(
+            evaluator=ManualHeuristicEvaluator(), depth=2, use_fsm=True
+        )),
+        ("E3_NoFSM_Learned_D2", lambda: FSMGuidedExpectimaxAgent(
+            evaluator=LearnedLinearEvaluator(), depth=2, use_fsm=False
+        )),
+        ("E4_P2_WithFSM_Learned_D2", lambda: FSMGuidedExpectimaxAgent(
+            evaluator=LearnedLinearEvaluator(), depth=2, use_fsm=True
+        )),
     ]
 
     for lay_name in ["smallClassic", "mediumClassic"]:
