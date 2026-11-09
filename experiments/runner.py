@@ -99,10 +99,17 @@ def run_benchmark(agent_factory, agent_name: str, layout_name: str,
 
 
 if __name__ == "__main__":
-    class _SmokeRandomAgent:
-        def get_action(self, state):
-            legal = [a for a in state.getLegalPacmanActions() if a != 'Stop']
-            return random.choice(legal) if legal else 'Stop'
+    from agents.baselines import (
+        RandomAgent, GreedyAgent, ReflexAgent, BehaviorTreeAgent, FixedExpectimaxAgent
+    )
 
-    for lay_name in ["smallClassic", "mediumClassic", "originalClassic"]:
-        run_benchmark(_SmokeRandomAgent, "SmokeTest_B1", lay_name, num_episodes=5)
+    baselines = [
+        ("B1_Random", RandomAgent),
+        ("B2_Greedy", GreedyAgent),
+        ("B3_Reflex", ReflexAgent),
+        ("B4_BehaviorTree", BehaviorTreeAgent),
+        ("B5_ExpectimaxD2", lambda: FixedExpectimaxAgent(depth=2)),
+    ]
+
+    for name, factory in baselines:
+        run_benchmark(factory, name, "smallClassic", num_episodes=5)
