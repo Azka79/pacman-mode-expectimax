@@ -1,10 +1,10 @@
-""" Main Contribution: Mode-Guided Real-Time Adaptive Expectimax Agents (E6 & E7).
+"""Main Contributions: Mode-Guided Real-Time Adaptive Expectimax Agents (E3 & E4).
 
-- E6AdaptiveExpectimaxAgent: Baseline Adaptive Iterative Deepening with ModeFSM 
-  soft-guidance and ManualHeuristicEvaluator under a 25 ms internal budget.
-- E7FastAdaptiveExpectimaxAgent: Enhanced Adaptive Expectimax featuring O(1) 2D 
-  NumPy distance array slicing, root-cached pellet coordinates, and topology-aware 
-  horizon capping (d <= 3 on compact mazes, d <= 4 on large mazes).
+Progression from Fixed-Depth Baseline (E1 -> E2 -> E3 -> E4):
+- E1: Fixed-Depth Expectimax (d=2) without FSM.
+- E2: Fixed-Depth Expectimax (d=2) with 4-State ModeFSM Soft-Guidance.
+- E3 (formerly E6): ModeFSM + Iterative Deepening Adaptive Expectimax (25 ms budget).
+- E4 (formerly E7): ModeFSM + Fast O(1) 2D-Slice Evaluation + Topology-Bounded Adaptive Expectimax.
 """
 
 import time
@@ -18,8 +18,8 @@ class SearchTimeout(Exception):
     """Raised when the current iterative-deepening pass exceeds its deadline."""
 
 
-class E6AdaptiveExpectimaxAgent:
-    """E6: FSM-guided adaptive Expectimax with the proven manual evaluator."""
+class E3AdaptiveExpectimaxAgent:
+    """E3 (Main Contribution 1): FSM-guided real-time adaptive Expectimax."""
     __slots__ = (
         "evaluator",
         "fsm",
@@ -145,8 +145,10 @@ class E6AdaptiveExpectimaxAgent:
         return expected_value
 
 
-class E7FastAdaptiveExpectimaxAgent:
-    """E7: FSM + Fast O(1) Slice Manual Heuristic + Topology-Bounded Adaptive Expectimax."""
+class E4FastBoundedExpectimaxAgent:
+    """E4 (Main Contribution 2): FSM + Fast O(1) Slice Manual Heuristic + 
+    Topology-Bounded Adaptive Expectimax (d <= 3 on compact mazes, d <= 4 on large mazes).
+    """
     __slots__ = (
         "fsm",
         "dist_cache",
@@ -322,3 +324,8 @@ class E7FastAdaptiveExpectimaxAgent:
                 root_food_coords,
             )
         return expected_value
+
+
+# Backward-compatibility aliases
+E6AdaptiveExpectimaxAgent = E3AdaptiveExpectimaxAgent
+E7FastAdaptiveExpectimaxAgent = E4FastBoundedExpectimaxAgent

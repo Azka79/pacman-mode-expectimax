@@ -1,17 +1,18 @@
 """Unified Experiment Runner for Pac-Man Mode-Guided Adaptive Expectimax Research.
 
 Examples:
-    # Lihat daftar semua kode agen beserta deskripsinya:
+    # Lihat daftar semua agen (B1-B5, E1-E4, L1):
     python -m experiments.runner --list-agents
 
-    # Jalankan 250 episode HANYA untuk E7 pada originalClassic (ringan, satu per satu):
-    python -m experiments.runner --agents E7 --layouts originalClassic --episodes 250
+    # Jalankan 250 episode untuk 1 agen spesifik (dicicil satu per satu):
+    python -m experiments.runner --agents E4 --layouts smallClassic --episodes 250
+    python -m experiments.runner --agents B3 --layouts smallClassic --episodes 250
 
-    # Jalankan komparasi utama (E2, E6, E7) pada smallClassic selama 250 episode:
-    python -m experiments.runner --agents E2 E6 E7 --layouts smallClassic --episodes 250
+    # Jalankan seluruh baseline non-search (B1-B4) sekaligus:
+    python -m experiments.runner --agents B1 B2 B3 B4 --layouts smallClassic --episodes 250
 
-    # Jalankan demo GUI untuk P4 (Laya) dan E7 selama 1 episode:
-    python -m experiments.runner --agents P4 E7 --layouts smallClassic --episodes 1 --gui
+    # Jalankan lini utama paper (E1, E2, E3, E4) pada 1 layout:
+    python -m experiments.runner --agents E1 E2 E3 E4 --layouts mediumClassic --episodes 250
 """
 
 import gc
@@ -33,8 +34,9 @@ from config import TIME_BUDGET_MS, EVAL_EPISODES
 from experiments.telemetry import TelemetryLogger
 from evaluator.maze_distance import get_maze_distance_cache
 from evaluator.manual_evaluator import ManualHeuristicEvaluator
+from agents.baselines import RandomAgent, GreedyAgent, ReflexAgent, BehaviorTreeAgent
 from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
-from agents.adaptive_expectimax import E6AdaptiveExpectimaxAgent, E7FastAdaptiveExpectimaxAgent
+from agents.adaptive_expectimax import E3AdaptiveExpectimaxAgent, E4FastBoundedExpectimaxAgent
 
 
 class TimedAgentWrapper:
@@ -81,115 +83,111 @@ class TimedAgentWrapper:
 
 
 def get_agent_catalog() -> dict:
-    """Returns centralized registry of all agents with metadata and factory functions."""
+    """Returns centralized registry of all baseline and proposed agents."""
     catalog = {
+        # --- CLASSICAL HEURISTIC & REACTIVE BASELINES (B1 - B4) ---
+        "B1": {
+            "id": "B1_Random",
+            "role": "Lower-Bound Baseline — Uniform Random Move Selection",
+            "fsm": "None",
+            "evaluator": "None",
+            "search": "None (0-step random choice)",
+            "budget": "O(1) Instant",
+            "factory": lambda: RandomAgent(),
+        },
+        "B2": {
+            "id": "B2_Greedy",
+            "role": "Myopic Baseline — 1-Step Immediate Score Greedy",
+            "fsm": "None",
+            "evaluator": "Immediate Game Score s.getScore()",
+            "search": "1-Step Greedy Lookahead",
+            "budget": "O(|A|) Instant",
+            "factory": lambda: GreedyAgent(),
+        },
+        "B3": {
+            "id": "B3_Reflex_BFS",
+            "role": "Reactive Baseline — Maze-Distance Reflex Rule Agent",
+            "fsm": "Implicit Reflex Threshold (Ghost dist <= 2 evasion)",
+            "evaluator": "BFS Nearest Pellet & Active Ghost Distance",
+            "search": "1-Step Reflex Lookahead",
+            "budget": "O(|A|) with O(1) BFS Cache",
+            "factory": lambda: ReflexAgent(),
+        },
+        "B4": {
+            "id": "B4_BehaviorTree",
+            "role": "Game-AI Baseline — Hierarchical Priority Behavior Tree",
+            "fsm": "Priority BT (Survive -> Hunt Scared -> Eat Capsule -> Eat Pellet)",
+            "evaluator": "BFS Distance Condition & Action Nodes",
+            "search": "1-Step Priority Tree Traversal",
+            "budget": "O(|A|) with O(1) BFS Cache",
+            "factory": lambda: BehaviorTreeAgent(),
+        },
+        # --- PROGRESSIVE EXPECTIMAX ABLATION & MAIN CONTRIBUTIONS (E1 - E4) ---
         "E1": {
-            "id": "E1_NoFSM_Manual_D2",
-            "role": "Baseline Expectimax (No FSM)",
-            "fsm": "Disabled",
+            "id": "E1_Expectimax_D2_NoFSM",
+            "role": "Search Baseline — Fixed-Depth Expectimax without FSM",
+            "fsm": "Disabled (No mode guidance)",
             "evaluator": "ManualHeuristicEvaluator",
-            "search": "Fixed Depth (d=2)",
-            "budget": "Unbounded (No internal cutoff)",
+            "search": "Fixed-Depth Expectimax (d=2)",
+            "budget": "Unbounded (No internal time cutoff)",
             "factory": lambda: FSMGuidedExpectimaxAgent(
                 evaluator=ManualHeuristicEvaluator(), depth=2, use_fsm=False
             ),
         },
         "E2": {
-            "id": "E2_FSM_Manual_D2",
-            "role": "Baseline Mode-FSM + Fixed Expectimax",
-            "fsm": "Enabled (4-Mode Rule FSM + Soft Guidance)",
+            "id": "E2_FSM_Expectimax_D2",
+            "role": "Sub-Contribution 1 — 4-Mode FSM + Fixed-Depth Expectimax",
+            "fsm": "Enabled (4-Mode Rule FSM + Root Soft Guidance)",
             "evaluator": "ManualHeuristicEvaluator",
-            "search": "Fixed Depth (d=2)",
-            "budget": "Unbounded (No internal cutoff)",
+            "search": "Fixed-Depth Expectimax (d=2)",
+            "budget": "Unbounded (Violates 40ms on complex 4-ghost mazes)",
             "factory": lambda: FSMGuidedExpectimaxAgent(
                 evaluator=ManualHeuristicEvaluator(), depth=2, use_fsm=True
             ),
         },
-        "E6": {
-            "id": "E6_FSM_Adaptive_Manual_25ms",
-            "role": "Main Contribution 1 — Mode-Guided Adaptive Expectimax",
-            "fsm": "Enabled (4-Mode Rule FSM + Soft Guidance)",
+        "E3": {
+            "id": "E3_FSM_Adaptive_Expectimax",
+            "role": "Main Contribution 1 — Real-Time Adaptive Iterative-Deepening Expectimax",
+            "fsm": "Enabled (4-Mode Rule FSM + Root Soft Guidance)",
             "evaluator": "ManualHeuristicEvaluator",
-            "search": "Iterative Deepening (d=1..6, strict full-depth commit)",
-            "budget": "25.0 ms internal deadline (40 ms hard real-time target)",
-            "factory": lambda: E6AdaptiveExpectimaxAgent(
+            "search": "Adaptive Iterative Deepening (d=1..6, strict full-depth commit)",
+            "budget": "25.0 ms internal deadline (40 ms real-time compliant)",
+            "factory": lambda: E3AdaptiveExpectimaxAgent(
                 max_depth=6, internal_deadline_s=0.025
             ),
         },
-        "E7": {
-            "id": "E7_FSM_FastAdaptive_Manual_24.8ms",
-            "role": "Main Contribution 2 — Fast Topology-Bounded Adaptive Expectimax",
-            "fsm": "Enabled (4-Mode Rule FSM + Soft Guidance)",
+        "E4": {
+            "id": "E4_FSM_FastBounded_Expectimax",
+            "role": "Main Contribution 2 (Proposed Best) — Fast Topology-Bounded Adaptive Expectimax",
+            "fsm": "Enabled (4-Mode Rule FSM + Root Soft Guidance)",
             "evaluator": "Fast O(1) 2D-Slice ManualHeuristic (Root-cached pellets)",
             "search": "Topology-Bounded Iterative Deepening (d<=3 compact, d<=4 large)",
             "budget": "24.8 ms internal deadline + GC Timing Guard",
-            "factory": lambda: E7FastAdaptiveExpectimaxAgent(
+            "factory": lambda: E4FastBoundedExpectimaxAgent(
                 max_depth=6, internal_deadline_s=0.0248
             ),
         },
     }
 
-    # Optional Learned Evaluator Agents (E3, E4, E5)
-    try:
-        from evaluator.train_linear import LearnedLinearEvaluator
-        from agents.mode_guided_expectimax import ModeGuidedAdaptiveExpectimaxAgent
-        catalog.update({
-            "E3": {
-                "id": "E3_NoFSM_Learned_D2",
-                "role": "Ablation — Learned Linear Evaluator (No FSM)",
-                "fsm": "Disabled",
-                "evaluator": "LearnedLinearEvaluator (Ridge Regression f1..f8)",
-                "search": "Fixed Depth (d=2)",
-                "budget": "Unbounded",
-                "factory": lambda: FSMGuidedExpectimaxAgent(
-                    evaluator=LearnedLinearEvaluator(), depth=2, use_fsm=False
-                ),
-            },
-            "E4": {
-                "id": "E4_FSM_Learned_D2",
-                "role": "Ablation — Mode-FSM + Learned Linear Evaluator",
-                "fsm": "Enabled (4-Mode Rule FSM)",
-                "evaluator": "LearnedLinearEvaluator (Ridge Regression f1..f8)",
-                "search": "Fixed Depth (d=2)",
-                "budget": "Unbounded",
-                "factory": lambda: FSMGuidedExpectimaxAgent(
-                    evaluator=LearnedLinearEvaluator(), depth=2, use_fsm=True
-                ),
-            },
-            "E5": {
-                "id": "E5_FSM_Adaptive_Learned",
-                "role": "Ablation — Adaptive Expectimax + Learned Evaluator",
-                "fsm": "Enabled (4-Mode Rule FSM)",
-                "evaluator": "LearnedLinearEvaluator (Ridge Regression f1..f8)",
-                "search": "Iterative Deepening (d=1..6)",
-                "budget": "35.0 ms internal deadline",
-                "factory": lambda: ModeGuidedAdaptiveExpectimaxAgent(
-                    evaluator=LearnedLinearEvaluator(), use_fsm=True, adaptive=True, max_depth=6
-                ),
-            },
-        })
-    except Exception:
-        pass
-
-    # Optional Laya AI Router Agents (B8, P4)
+    # --- EXTERNAL / HYBRID LAYA AI SEMANTIC ROUTER AGENTS (B5, L1) ---
     try:
         from agents.laya_agent import LayaDirectActionAgent, LayaHybridExpectimaxAgent
         catalog.update({
-            "B8": {
-                "id": "B8_Laya_DirectAction",
-                "role": "External AI Baseline — Open-Source Laya Router Direct Move",
+            "B5": {
+                "id": "B5_Laya_DirectRouter",
+                "role": "External AI Baseline — Open-Source Laya Semantic Action Router",
                 "fsm": "Laya Semantic Choice + Noul Danger Check",
-                "evaluator": "None (Zero-shot semantic action selection)",
+                "evaluator": "Zero-shot Semantic Action Selection",
                 "search": "1-Step Lookahead Summary",
-                "budget": "Unbounded (Neural router inference)",
+                "budget": "Cached Neural Router Inference",
                 "factory": lambda: LayaDirectActionAgent(),
             },
-            "P4": {
-                "id": "P4_Laya_ModeRouter_ExpectimaxD2",
-                "role": "Hybrid AI Baseline — Laya Semantic Mode-Router + Expectimax",
+            "L1": {
+                "id": "L1_Laya_ModeRouter_ExpectimaxD2",
+                "role": "Hybrid Semantic-Search Agent — Laya Mode-Router + Expectimax D2",
                 "fsm": "Laya Router (4-Mode Semantic Classification + Global Cache)",
                 "evaluator": "ManualHeuristicEvaluator",
-                "search": "Fixed Depth (d=2)",
+                "search": "Fixed-Depth Expectimax (d=2)",
                 "budget": "Cached Semantic Routing + Expectimax",
                 "factory": lambda: LayaHybridExpectimaxAgent(depth=2),
             },
@@ -206,17 +204,17 @@ def print_agent_info_banner(key: str, meta: dict, layout_name: str, num_episodes
     num_ghosts = lay.getNumGhosts() if lay else "?"
     width, height = (lay.width, lay.height) if lay else ("?", "?")
     num_food = lay.food.count() if lay else "?"
-    print("\n" + "=" * 78)
+    print("\n" + "=" * 80)
     print(f" RUNNING AGENT : [{key}] {meta['id']}")
     print(f" ROLE          : {meta['role']}")
     print(f" FSM MODULE    : {meta['fsm']}")
     print(f" LEAF EVALUATOR: {meta['evaluator']}")
     print(f" SEARCH ENGINE : {meta['search']}")
     print(f" TIME BUDGET   : {meta['budget']}")
-    print("-" * 78)
+    print("-" * 80)
     print(f" LAYOUT SPEC   : {layout_name} ({width}x{height} grid | {num_ghosts} Ghosts | {num_food} Pellets)")
     print(f" PROTOCOL      : {num_episodes} Paired Episodes | Seeds: {base_seed}..{base_seed + num_episodes - 1} | GUI: {use_gui}")
-    print("=" * 78)
+    print("=" * 80)
 
 
 def load_berkeley_layout(layout_name: str):
@@ -284,7 +282,6 @@ def run_benchmark(agent_factory, agent_name: str, layout_name: str,
             violations=pac_agent.violations,
         )
 
-        # Cetak progress berkala saat menjalankan ratusan episode (misal setiap 25 episode)
         if show_progress_every > 0 and (ep + 1) % show_progress_every == 0 and (ep + 1) < num_episodes:
             elapsed = time.perf_counter() - t_start_bench
             print(
@@ -325,9 +322,9 @@ def main():
     parser.add_argument(
         "--agents",
         nargs="+",
-        default=["E2", "E6", "E7"],
+        default=["E1", "E2", "E3", "E4"],
         choices=list(catalog.keys()),
-        help="Pilih satu atau beberapa kode agen (contoh: --agents E7 atau --agents E2 E6 E7)",
+        help="Pilih satu atau beberapa kode agen (contoh: --agents B1 B2 B3 B4 atau --agents E4)",
     )
     parser.add_argument(
         "--layouts",
@@ -344,12 +341,18 @@ def main():
 
     if args.list_agents:
         print("\n=== DAFTAR AGEN YANG TERSEDIA DI REPOSITORY ===")
-        for k, meta in catalog.items():
-            print(f"  [{k:2s}] {meta['id']:35s} -> {meta['role']}")
+        print("--- 1. Classical & Reactive Baselines ---")
+        for k in ["B1", "B2", "B3", "B4", "B5"]:
+            if k in catalog:
+                print(f"  [{k:2s}] {catalog[k]['id']:34s} -> {catalog[k]['role']}")
+        print("\n--- 2. Expectimax Progression & Main Contributions ---")
+        for k in ["E1", "E2", "E3", "E4", "L1"]:
+            if k in catalog:
+                print(f"  [{k:2s}] {catalog[k]['id']:34s} -> {catalog[k]['role']}")
         print()
         return
 
-    if any(k in ("B8", "P4") for k in args.agents):
+    if any(k in ("B5", "L1") for k in args.agents):
         from agents.laya_agent import get_laya_router
         print("Pre-loading Laya AI Router model...")
         get_laya_router()
