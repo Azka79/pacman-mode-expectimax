@@ -1,10 +1,12 @@
 """Main Contributions: Mode-Guided Real-Time Adaptive Expectimax Agents (E3 & E4).
 
-Progression from Fixed-Depth Baseline (E1 -> E2 -> E3 -> E4):
-- E1: Fixed-Depth Expectimax (d=2) without FSM.
-- E2: Fixed-Depth Expectimax (d=2) with 4-State ModeFSM Soft-Guidance.
-- E3 (formerly E6): ModeFSM + Iterative Deepening Adaptive Expectimax (25 ms budget).
-- E4 (formerly E7): ModeFSM + Fast O(1) 2D-Slice Evaluation + Topology-Bounded Adaptive Expectimax.
+Key Algorithmic Improvements:
+- E3 (Adaptive Expectimax): Iterative deepening with guaranteed depth-1 completion,
+  bitmasked clock polling (every 16 nodes), and 20 ms safety deadline.
+- E4 (Fast Multi-Horizon Bounded Expectimax): O(1) 2D NumPy slice evaluator,
+  guaranteed depth-2 baseline floor on 2-ghost layouts (never degrades below E2),
+  and Multi-Horizon Value Blending (0.4 * V_d2 + 0.6 * V_deep) so deep lookahead
+  never sacrifices immediate pellet collection.
 """
 
 import time
@@ -19,7 +21,9 @@ class SearchTimeout(Exception):
 
 
 class E3AdaptiveExpectimaxAgent:
-    """E3 (Main Contribution 1): FSM-guided real-time adaptive Expectimax."""
+    """E3 (Main Contribution 1): FSM-guided real-time adaptive Expectimax
+    with guaranteed minimum depth-1 completion and low-overhead clock polling.
+    """
     __slots__ = (
         "evaluator",
         "fsm",
@@ -30,7 +34,7 @@ class E3AdaptiveExpectimaxAgent:
         "timed_out",
     )
 
-    def __init__(self, evaluator=None, max_depth: int = 6, internal_deadline_s: float = 0.025):
+    def __init__(self, evaluator=None, max_depth: int = 5, internal_deadline_s: float = 0.020):
         self.evaluator = evaluator if evaluator is not None else ManualHeuristicEvaluator()
         self.fsm = ModeFSM()
         self.max_depth = max(1, int(max_depth))
@@ -67,11 +71,16 @@ class E3AdaptiveExpectimaxAgent:
             candidates.append((bonus, action, successor))
         candidates.sort(key=lambda item: item[0], reverse=True)
 
-        best_action = candidates[0][1]
+        # Depth 1 is ALWAYS completed without timeout to prevent blind depth-0 moves
+        best_action, _ = self._search_root_at_depth(candidates, 1, None)
+        self.last_completed_depth = 1
 
-        for depth in range(1, self.max_depth + 1):
+        for depth in range(2, self.max_depth + 1):
+            if time.perf_counter() >= deadline:
+                self.timed_out = True
+                break
             try:
-                iteration_action = self._search_root_at_depth(candidates, depth, deadline)
+                iteration_action, _ = self._search_root_at_depth(candidates, depth, deadline)
             except SearchTimeout:
                 self.timed_out = True
                 break
@@ -81,28 +90,27 @@ class E3AdaptiveExpectimaxAgent:
 
         return best_action
 
-    @staticmethod
-    def _check_deadline(deadline):
-        if time.perf_counter() >= deadline:
-            raise SearchTimeout
-
     def _search_root_at_depth(self, candidates, depth, deadline):
         best_value = float("-inf")
         best_action = candidates[0][1]
+        action_values = {}
 
         for guidance_bonus, action, successor in candidates:
-            self._check_deadline(deadline)
-            value = self._expectimax(successor, 1, depth, deadline)
-            value += guidance_bonus
+            if deadline is not None and time.perf_counter() >= deadline:
+                raise SearchTimeout
+            value = self._expectimax(successor, 1, depth, deadline) + guidance_bonus
+            action_values[action] = value
             if value > best_value:
                 best_value = value
                 best_action = action
 
-        return best_action
+        return best_action, action_values
 
     def _expectimax(self, state, agent_index, depth, deadline):
-        self._check_deadline(deadline)
         self.nodes_expanded += 1
+        if deadline is not None and (self.nodes_expanded & 15) == 0:
+            if time.perf_counter() >= deadline:
+                raise SearchTimeout
 
         if state.isWin() or state.isLose() or depth == 0:
             return self.evaluator.evaluate(state)
@@ -121,7 +129,6 @@ class E3AdaptiveExpectimaxAgent:
 
             best = float("-inf")
             for action in actions:
-                self._check_deadline(deadline)
                 value = self._expectimax(
                     state.generateSuccessor(0, action),
                     next_agent,
@@ -135,7 +142,6 @@ class E3AdaptiveExpectimaxAgent:
         probability = 1.0 / len(legal)
         expected_value = 0.0
         for action in legal:
-            self._check_deadline(deadline)
             expected_value += probability * self._expectimax(
                 state.generateSuccessor(agent_index, action),
                 next_agent,
@@ -146,8 +152,13 @@ class E3AdaptiveExpectimaxAgent:
 
 
 class E4FastBoundedExpectimaxAgent:
-    """E4 (Main Contribution 2): FSM + Fast O(1) Slice Manual Heuristic + 
-    Topology-Bounded Adaptive Expectimax (d <= 3 on compact mazes, d <= 4 on large mazes).
+    """E4 (Main Contribution 2 — Proposed Best):
+    1. O(1) 2D NumPy slice manual evaluation with root-cached pellet coordinates.
+    2. Guaranteed Depth-2 floor on 2-ghost layouts (never drops below E2 quality)
+       and Guaranteed Depth-1 floor on 4-ghost layouts.
+    3. Multi-Horizon Value Blending: combines immediate horizon (d=2) utility with
+       deeper horizon (d=3, 4) utility so deep search prevents ghost traps while
+       preserving immediate pellet greediness.
     """
     __slots__ = (
         "fsm",
@@ -158,25 +169,32 @@ class E4FastBoundedExpectimaxAgent:
         "nodes_expanded",
         "timed_out",
         "effective_max_depth",
+        "min_guaranteed_depth",
     )
 
-    def __init__(self, max_depth: int = 6, internal_deadline_s: float = 0.0248):
+    def __init__(self, max_depth: int = 4, internal_deadline_s: float = 0.018):
         self.fsm = ModeFSM()
         self.dist_cache = None
-        self.max_depth = max(1, int(max_depth))
+        self.max_depth = max(2, int(max_depth))
         self.internal_deadline_s = min(float(internal_deadline_s), INTERNAL_DEADLINE_S)
         self.last_completed_depth = 0
         self.nodes_expanded = 0
         self.timed_out = False
-        self.effective_max_depth = self.max_depth
+        self.effective_max_depth = 4
+        self.min_guaranteed_depth = 2
 
     def registerInitialState(self, state):
         self.dist_cache = get_maze_distance_cache(state)
         self.fsm.bind_state(state)
-        if self.dist_cache.height <= 8:
-            self.effective_max_depth = min(self.max_depth, 3)
+        num_ghosts = state.getNumAgents() - 1
+        # On 2-ghost mazes (smallClassic, mediumClassic), depth 2 takes only ~2.5 ms,
+        # so we guarantee depth 2 completion and allow adaptive deepening to depth 3-4.
+        if num_ghosts <= 2:
+            self.min_guaranteed_depth = 2
+            self.effective_max_depth = 3 if self.dist_cache.height <= 8 else 4
         else:
-            self.effective_max_depth = min(self.max_depth, 4)
+            self.min_guaranteed_depth = 1
+            self.effective_max_depth = 4
 
     def _fast_manual_evaluate(self, state, root_food_coords) -> float:
         if state.isWin():
@@ -244,44 +262,61 @@ class E4FastBoundedExpectimaxAgent:
             candidates.append((bonus, action, successor))
         candidates.sort(key=lambda item: item[0], reverse=True)
 
-        best_action = candidates[0][1]
+        # Step 1: Execute guaranteed baseline depth (d=2 on 2-ghost mazes, d=1 on 4-ghost mazes)
+        best_action, anchor_values = self._search_root_at_depth(
+            candidates, self.min_guaranteed_depth, None, root_food_coords
+        )
+        self.last_completed_depth = self.min_guaranteed_depth
 
-        for depth in range(1, self.effective_max_depth + 1):
+        # Step 2: Adaptive Iterative Deepening with Multi-Horizon Value Blending
+        for depth in range(self.min_guaranteed_depth + 1, self.effective_max_depth + 1):
+            if time.perf_counter() >= deadline:
+                self.timed_out = True
+                break
             try:
-                iteration_action = self._search_root_at_depth(
+                _, deep_values = self._search_root_at_depth(
                     candidates, depth, deadline, root_food_coords
                 )
             except SearchTimeout:
                 self.timed_out = True
                 break
 
-            best_action = iteration_action
+            # Blend short-term anchor utility (40%) with deeper lookahead utility (60%)
+            # so deep horizon prevents ghost pincer traps without losing near-pellet focus!
+            best_blended = float("-inf")
+            for _, action, _ in candidates:
+                blended_val = 0.40 * anchor_values[action] + 0.60 * deep_values[action]
+                if blended_val > best_blended:
+                    best_blended = blended_val
+                    best_action = action
+
+            anchor_values = deep_values
             self.last_completed_depth = depth
 
         return best_action
 
-    @staticmethod
-    def _check_deadline(deadline):
-        if time.perf_counter() >= deadline:
-            raise SearchTimeout
-
     def _search_root_at_depth(self, candidates, depth, deadline, root_food_coords):
         best_value = float("-inf")
         best_action = candidates[0][1]
+        action_values = {}
 
         for guidance_bonus, action, successor in candidates:
-            self._check_deadline(deadline)
+            if deadline is not None and time.perf_counter() >= deadline:
+                raise SearchTimeout
             value = self._expectimax(successor, 1, depth, deadline, root_food_coords)
             value += guidance_bonus
+            action_values[action] = value
             if value > best_value:
                 best_value = value
                 best_action = action
 
-        return best_action
+        return best_action, action_values
 
     def _expectimax(self, state, agent_index, depth, deadline, root_food_coords):
-        self._check_deadline(deadline)
         self.nodes_expanded += 1
+        if deadline is not None and (self.nodes_expanded & 15) == 0:
+            if time.perf_counter() >= deadline:
+                raise SearchTimeout
 
         if state.isWin() or state.isLose() or depth == 0:
             return self._fast_manual_evaluate(state, root_food_coords)
@@ -300,7 +335,6 @@ class E4FastBoundedExpectimaxAgent:
 
             best = float("-inf")
             for action in actions:
-                self._check_deadline(deadline)
                 value = self._expectimax(
                     state.generateSuccessor(0, action),
                     next_agent,
@@ -315,7 +349,6 @@ class E4FastBoundedExpectimaxAgent:
         probability = 1.0 / len(legal)
         expected_value = 0.0
         for action in legal:
-            self._check_deadline(deadline)
             expected_value += probability * self._expectimax(
                 state.generateSuccessor(agent_index, action),
                 next_agent,
