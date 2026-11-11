@@ -34,6 +34,7 @@ import numpy as np
 ENGINE_DIR = Path(__file__).resolve().parent.parent / "berkeley_engine"
 sys.path.insert(0, str(ENGINE_DIR))
 
+from agents.async_topology_expectimax import AsyncTopologyExpectimaxAgent
 import layout as berkeley_layout
 import pacman as berkeley_pacman
 import ghostAgents
@@ -263,6 +264,11 @@ class TimedAgentWrapper:
         if dt_ms > TIME_BUDGET_MS:
             self.violations += 1
         return action
+    
+    def final(self, state):
+        """Diteruskan oleh Berkeley Game.run() saat episode berakhir (Win/Lose)."""
+        if hasattr(self.agent, "final"):
+            self.agent.final(state)
 
 
 def get_agent_catalog() -> dict:
@@ -343,7 +349,7 @@ def get_agent_catalog() -> dict:
             "search": "Adaptive Iterative Deepening (d=1..6, strict full-depth commit)",
             "budget": "25.0 ms internal deadline (40 ms real-time target)",
             "factory": lambda: E3AdaptiveExpectimaxAgent(
-                max_depth=6, internal_deadline_s=0.025
+                # max_depth=6, internal_deadline_s=0.025
             ),
         },
         "E4": {
@@ -355,8 +361,18 @@ def get_agent_catalog() -> dict:
             "search": "Topology-Bounded Iterative Deepening (d<=3 compact, d<=4 large)",
             "budget": "24.8 ms internal deadline + GC Timing Guard",
             "factory": lambda: E4FastBoundedExpectimaxAgent(
-                max_depth=6, internal_deadline_s=0.0248
+                # max_depth=6, internal_deadline_s=0.0248
             ),
+        },
+        "E5": {
+            "id": "E5_AsyncTopology_MultiCore_Edge",
+            "category": "Main Edge Contribution",
+            "role": "Proposed Edge Architecture — Lock-Free Async Multi-Core FSM-Expectimax",
+            "fsm": "Core 0: O(1) 4-Mode Rule FSM + Staleness-Aware Guidance Fusion",
+            "evaluator": "Zero-Copy SharedMemory + O(1) NumPy Matrix Evaluator",
+            "search": "Cores 1-3: Asynchronous Horizon-Parallel Expectimax (d=2, 3, 4)",
+            "budget": "Lock-Free Non-Blocking (< 2 ms Tactical Loop on Core 0)",
+            "factory": lambda: AsyncTopologyExpectimaxAgent(num_workers=3),
         },
     }
 
@@ -406,6 +422,7 @@ CATEGORY_COLORS = {
     "Classical Baseline": "yellow",
     "Expectimax Ablation": "blue",
     "Main Contribution": "green",
+    "Main Edge Contribution": "green",
     "External AI Baseline": "magenta",
     "Hybrid Semantic-Search": "cyan",
 }
@@ -440,7 +457,7 @@ def print_session_header(args, catalog: dict):
 def print_agent_catalog_table(catalog: dict):
     """Prints a formatted specification table of all registered agents."""
     widths = (4, 32, 22)
-    order = ["B1", "B2", "B3", "B4", "B5", "E1", "E2", "E3", "E4", "L1"]
+    order = ["B1", "B2", "B3", "B4", "B5", "E1", "E2", "E3", "E4", "E5", "L1"]
     rows = [(k, catalog[k]) for k in order if k in catalog]
     mech_width = max([len("Search / Decision Mechanism")] + [len(m["search"]) for _, m in rows])
     table_width = 2 + sum(widths) + 3 * len(widths) + mech_width
@@ -623,6 +640,8 @@ def run_benchmark(
                 "violations": violations_so_far,
             },
         )
+        
+        raw_agent = agent_factory()
 
     total_elapsed = time.perf_counter() - t_start_bench
     csv_path = logger.export_csv()
@@ -690,7 +709,7 @@ def print_final_comparison_table(all_results: list):
         return
     columns = (
         ("Layout", 15, "<"),
-        ("Agent ID", 30, "<"),
+        ("Agent ID", 32, "<"),
         ("Eps", 4, ">"),
         (f"Mean Reward {STYLE.pm} SE", 18, ">"),
         ("Win %", 7, ">"),
