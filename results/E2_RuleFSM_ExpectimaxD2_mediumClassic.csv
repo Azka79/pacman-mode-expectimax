@@ -1,0 +1,2 @@
+episode,seed,cum_reward,score,win,death,steps,dt_mean_ms,dt_p95_ms,dt_max_ms,deadline_violations
+0,1000,1922.0,1922,1,0,148,4.0952,12.1269,18.3303,0
