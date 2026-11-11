@@ -4,6 +4,8 @@ import random
 import numpy as np
 from pathlib import Path
 
+import gc
+
 ENGINE_DIR = Path(__file__).resolve().parent.parent / "berkeley_engine"
 sys.path.insert(0, str(ENGINE_DIR))
 
@@ -17,25 +19,43 @@ from evaluator.maze_distance import get_maze_distance_cache
 
 
 class TimedAgentWrapper:
-    __slots__ = ('agent', 'dt_ms_list', 'violations')
+    __slots__ = ('agent', 'dt_ms_list', 'violations', 'search_depths', 'search_nodes', 'search_timeouts')
 
     def __init__(self, agent):
         self.agent = agent
         self.dt_ms_list = []
         self.violations = 0
+        self.search_depths = []
+        self.search_nodes = []
+        self.search_timeouts = 0
 
     def registerInitialState(self, state):
         self.dt_ms_list.clear()
         self.violations = 0
+        self.search_depths.clear()
+        self.search_nodes.clear()
+        self.search_timeouts = 0
         get_maze_distance_cache(state)  # Pre-warm BFS cache sebelum episode dimulai
         if hasattr(self.agent, 'registerInitialState'):
             self.agent.registerInitialState(state)
 
     def getAction(self, state):
+        berkeley_pacman.GameState.explored.clear()
+        gc_was_enabled = gc.isenabled()
+        gc.disable()
         t0 = time.perf_counter()
-        action = self.agent.get_action(state) if hasattr(self.agent, 'get_action') else self.agent.getAction(state)
-        dt_ms = (time.perf_counter() - t0) * 1000.0
+        try:
+            action = self.agent.get_action(state) if hasattr(self.agent, 'get_action') else self.agent.getAction(state)
+        finally:
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            berkeley_pacman.GameState.explored.clear()
+            if gc_was_enabled:
+                gc.enable()
         self.dt_ms_list.append(dt_ms)
+        if hasattr(self.agent, 'last_completed_depth'):
+            self.search_depths.append(self.agent.last_completed_depth)
+            self.search_nodes.append(self.agent.nodes_expanded)
+            self.search_timeouts += int(self.agent.timed_out)
         if dt_ms > TIME_BUDGET_MS:
             self.violations += 1
         return action
@@ -61,6 +81,10 @@ def run_benchmark(agent_factory, agent_name: str, layout_name: str,
     display = textDisplay.NullGraphics()
     rules = berkeley_pacman.ClassicGameRules(timeout=30)
 
+    all_search_depths = []
+    all_search_nodes = []
+    total_search_timeouts = 0
+
     for ep in range(num_episodes):
         seed = base_seed + ep
         random.seed(seed)
@@ -72,6 +96,11 @@ def run_benchmark(agent_factory, agent_name: str, layout_name: str,
 
         game = rules.newGame(lay, pac_agent, ghosts, display, quiet=True, catchExceptions=False)
         game.run()
+
+        if pac_agent.search_depths:
+            all_search_depths.extend(pac_agent.search_depths)
+            all_search_nodes.extend(pac_agent.search_nodes)
+            total_search_timeouts += pac_agent.search_timeouts
 
         steps = len(pac_agent.dt_ms_list)
         score = game.state.getScore()
@@ -95,14 +124,23 @@ def run_benchmark(agent_factory, agent_name: str, layout_name: str,
         f"Reward: {summary['reward_mean']:.2f} ± {summary['reward_se']:.2f} | "
         f"Win: {summary['win_rate_pct']:.1f}% | "
         f"DT (mean/p95/max): {summary['dt_mean_ms']:.3f}/{summary['dt_p95_ms']:.3f}/{summary['dt_max_ms']:.3f} ms | "
-        f"Saved: {csv_path}"
+        f"Violations: {summary['total_violations']} | Saved: {csv_path}"
     )
+    if all_search_depths:
+        depth_counts = {d: all_search_depths.count(d) for d in sorted(set(all_search_depths))}
+        print(
+            f"  -> Search diagnostics ({len(all_search_depths)} total decisions): "
+            f"completed_depths={depth_counts}, "
+            f"mean_nodes={np.mean(all_search_nodes):.1f}, "
+            f"budget_stops={total_search_timeouts}/{len(all_search_depths)}"
+        )
     return summary
 
 
 if __name__ == "__main__":
     from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
     from agents.mode_guided_expectimax import ModeGuidedAdaptiveExpectimaxAgent
+    from agents.e6_adaptive_expectimax import E6AdaptiveExpectimaxAgent
     from evaluator.manual_evaluator import ManualHeuristicEvaluator
     from evaluator.train_linear import LearnedLinearEvaluator
 
@@ -122,6 +160,7 @@ if __name__ == "__main__":
         ("E5_P3_Adaptive_Learned_FSM", lambda: ModeGuidedAdaptiveExpectimaxAgent(
             evaluator=LearnedLinearEvaluator(), use_fsm=True, adaptive=True, max_depth=6
         )),
+        ("E6_FSM_Adaptive_Manual", lambda: E6AdaptiveExpectimaxAgent(max_depth=6)),
     ]
 
     # Jalankan 25 episode per konfigurasi untuk signifikansi statistik yang lebih kuat
