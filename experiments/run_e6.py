@@ -9,7 +9,6 @@ import argparse
 
 from agents.e6_adaptive_expectimax import E6AdaptiveExpectimaxAgent
 from agents.e7_fast_adaptive_expectimax import E7FastAdaptiveExpectimaxAgent
-from agents.e8_optimized_adaptive_expectimax import E8OptimizedAdaptiveExpectimaxAgent
 from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
 from evaluator.manual_evaluator import ManualHeuristicEvaluator
 from experiments.runner import run_benchmark
