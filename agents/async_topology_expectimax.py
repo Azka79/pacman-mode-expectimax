@@ -1,13 +1,4 @@
-"""E5: Topology-Bounded Asynchronous Multi-Core Expectimax Agent for Edge Deployment.
-
-Fixes oscillation, step inflation, and scared-ghost hesitation via:
-1. Uniform-Horizon Comparison: Deep worker Q-values (d=3) are fused ONLY when all
-   legal actions have completed to the same depth, preventing cross-depth skew.
-2. Anti-Oscillation Tabu Memory: Penalizes immediate step-backs (t-1, t-2) when
-   not actively evading a close ghost, eliminating back-and-forth thrashing.
-3. Decisive Scared-Ghost Pursuit: Uses exact float Manhattan/Maze distance on Core 0
-   when scared ghosts are at fractional coordinates (0.5x speed).
-"""
+"""E5: Topology-Bounded Asynchronous Multi-Core Expectimax Agent (Routed via UnifiedEvaluator in P2)."""
 
 import atexit
 from collections import deque
@@ -15,6 +6,8 @@ import time
 import multiprocessing as mp
 import numpy as np
 from evaluator.maze_distance import get_maze_distance_cache
+from evaluator.unified_eval import UnifiedEvaluator
+from engine.forward_model import encode_berkeley_state
 from fsm.mode_fsm import ModeFSM
 from edge.cpu_affinity import pin_process_to_cores
 from edge.shm_snapshot import (
@@ -106,11 +99,13 @@ class _Core0Timeout(Exception):
 
 
 class AsyncTopologyExpectimaxAgent:
-    """E5 (Main Edge Contribution): Cooperative 4-Core Root-Parallel FSM-Expectimax."""
+    """E5: Cooperative 4-Core Root-Parallel FSM-Expectimax with UnifiedEvaluator support."""
 
     __slots__ = (
         "fsm",
         "dist_cache",
+        "unified_eval",
+        "eval_mode",
         "num_workers",
         "core0_deadline_s",
         "sync_wait_limit_s",
@@ -129,9 +124,12 @@ class AsyncTopologyExpectimaxAgent:
         num_workers: int = 3,
         core0_deadline_s: float = 0.015,
         sync_wait_limit_s: float = 0.016,
+        eval_mode: str = "unified",
     ):
         self.fsm = ModeFSM()
         self.dist_cache = None
+        self.unified_eval = UnifiedEvaluator()
+        self.eval_mode = eval_mode
         self.num_workers = min(3, max(1, int(num_workers)))
         self.core0_deadline_s = float(core0_deadline_s)
         self.sync_wait_limit_s = float(sync_wait_limit_s)
@@ -148,6 +146,7 @@ class AsyncTopologyExpectimaxAgent:
         pin_process_to_cores([0])
         self.dist_cache = get_maze_distance_cache(state)
         self.fsm.bind_state(state)
+        self.unified_eval.bind_state(state)
         self.seq_id = 0
         self.pos_history.clear()
         self.ghost_spawns = [
@@ -161,7 +160,7 @@ class AsyncTopologyExpectimaxAgent:
         walls_mask = np.asarray(walls_grid.data, dtype=np.uint8)
         self.bridge.configure_layout(width, height, walls_mask, self.dist_cache.grid)
 
-    def _fast_leaf_evaluate(self, state, root_food_coords) -> float:
+    def _legacy_leaf_evaluate(self, state, root_food_coords) -> float:
         if state.isWin():
             return 500.0 + state.getScore()
         if state.isLose():
@@ -190,7 +189,6 @@ class AsyncTopologyExpectimaxAgent:
 
         for g in state.getGhostStates():
             gx, gy = g.getPosition()
-            # Use exact fractional tie-breaker for half-speed scared ghosts!
             grid_d = int(dist_row[int(round(gx)), int(round(gy))])
             frac_d = abs(px - gx) + abs(py - gy)
             eff_d = frac_d if grid_d <= 2 else float(grid_d)
@@ -209,6 +207,12 @@ class AsyncTopologyExpectimaxAgent:
                     val -= 25.0
 
         return val
+
+    def _fast_leaf_evaluate(self, state, root_food_coords) -> float:
+        if self.eval_mode == "legacy":
+            return self._legacy_leaf_evaluate(state, root_food_coords)
+        flat = encode_berkeley_state(state, self.unified_eval.layout)
+        return self.unified_eval.evaluate_flat(flat)
 
     def _core0_expectimax(self, state, agent_idx: int, depth: int, deadline: float, root_food_coords) -> float:
         self.core0_nodes += 1
@@ -271,6 +275,11 @@ class AsyncTopologyExpectimaxAgent:
         if self.dist_cache is None or self.bridge is None:
             self.registerInitialState(state)
 
+        # Update O(1) Multi-Source BFS FoodField once per root step
+        if self.eval_mode != "legacy":
+            root_flat = encode_berkeley_state(state, self.unified_eval.layout)
+            self.unified_eval.update_root_food(root_flat)
+
         # 1. Dispatch snapshot to SharedMemory for Cores 1-3
         self.seq_id += 1
         self.bridge.write_state_snapshot(state, self.seq_id, self.ghost_spawns)
@@ -283,7 +292,7 @@ class AsyncTopologyExpectimaxAgent:
 
         # 2. Compute ModeFSM + Anti-Oscillation Hysteresis + Core-0 Exact Anchor
         mode = self.fsm.determine_mode(state)
-        root_food_coords = state.getFood().asList()
+        root_food_coords = state.getFood().asList() if self.eval_mode == "legacy" else None
         dist_row = self.dist_cache.grid[int(cur_pos[0]), int(cur_pos[1])]
 
         min_active_ghost_d = min(
@@ -296,35 +305,26 @@ class AsyncTopologyExpectimaxAgent:
         )
 
         candidates = []
-        next_positions = {}
-        anti_osc_bonus = {}
-
         for action in legal:
             successor = state.generatePacmanSuccessor(action)
             npos = successor.getPacmanPosition()
-            next_positions[action] = npos
             bonus = self.fsm.compute_soft_guidance(state, action, successor, mode)
 
-            # Anti-Oscillation Penalty: discourage stepping back onto recent positions
-            # when no active ghost is forcing an emergency retreat (min_active_ghost_d > 3)
             osc_pen = 0.0
             if min_active_ghost_d > 3 and len(self.pos_history) >= 1:
                 if npos == self.pos_history[-1]:
                     osc_pen -= 18.0
                 if len(self.pos_history) >= 3 and npos == self.pos_history[-3]:
                     osc_pen -= 12.0
-            # Immediate reward for eating a pellet or scared ghost on the very next step
             if successor.getNumFood() < state.getNumFood():
                 osc_pen += 8.0
             if successor.getScore() - state.getScore() >= 150:
                 osc_pen += 80.0
 
-            anti_osc_bonus[action] = osc_pen
             candidates.append((bonus + osc_pen, action, successor))
 
         candidates.sort(key=lambda item: item[0], reverse=True)
 
-        # Guaranteed Depth-1 safety evaluation on Core 0
         anchor_values = {}
         for total_bonus, action, successor in candidates:
             anchor_values[action] = (
@@ -332,7 +332,6 @@ class AsyncTopologyExpectimaxAgent:
             )
         self.last_completed_depth = 1
 
-        # Depth-2 Anchor on Core 0
         c0_deadline = t_start + self.core0_deadline_s
         try:
             d2_values = {}
@@ -346,7 +345,7 @@ class AsyncTopologyExpectimaxAgent:
         except _Core0Timeout:
             self.timed_out = True
 
-        # 3. Poll SharedMemory up to sync_wait_limit_s (16 ms) for all legal actions to reach d=3
+        # 3. Poll SharedMemory up to sync_wait_limit_s (16 ms)
         wait_deadline = t_start + self.sync_wait_limit_s
         async_res = self.bridge.read_action_guidances(self.seq_id)
 
@@ -359,7 +358,7 @@ class AsyncTopologyExpectimaxAgent:
                 break
             time.sleep(0.0001)
 
-        # 4. Uniform-Horizon Fusion (Prevents Cross-Depth Skew Oscillation!)
+        # 4. Uniform-Horizon Fusion
         acts_map = async_res["actions"]
         self.nodes_expanded = self.core0_nodes + async_res["total_nodes"]
 
@@ -383,12 +382,10 @@ class AsyncTopologyExpectimaxAgent:
             c0_val = anchor_values[action]
 
             if all_have_d3 and a_idx in acts_map:
-                # All legal moves reached depth 3: compare fairly at uniform horizon!
                 _, q_d2, q_deep, _ = acts_map[a_idx]
                 worker_blended = (0.45 * q_d2 + 0.55 * q_deep) + total_bonus
                 final_val = 0.50 * c0_val + 0.50 * worker_blended
             elif all_have_d2 and a_idx in acts_map:
-                # All legal moves reached depth 2: compare using uniform depth-2 values
                 _, q_d2, _, _ = acts_map[a_idx]
                 final_val = 0.65 * c0_val + 0.35 * (q_d2 + total_bonus)
             else:
