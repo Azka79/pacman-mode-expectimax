@@ -1,3 +1,10 @@
-
-data/*.npz
 __pycache__/
+*.py[cod]
+*$py.class
+*.nbi
+*.nbc
+.numba_cache/
+.vscode/
+.idea/
+*.tmp
+results/raw/

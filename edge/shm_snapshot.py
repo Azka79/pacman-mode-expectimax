@@ -1,4 +1,4 @@
-"""Lock-Free Shared Memory State Snapshotter & Persistent Strategic Guidance Buffer."""
+"""Lock-Free Shared Memory State Snapshotter & Root-Action Parallel Guidance Buffer."""
 
 from multiprocessing import shared_memory
 import numpy as np
@@ -6,6 +6,7 @@ import numpy as np
 ACTION_TO_IDX = {"North": 0, "South": 1, "East": 2, "West": 3}
 IDX_TO_ACTION = ("North", "South", "East", "West")
 ACTION_DELTAS = ((0, 1), (0, -1), (1, 0), (-1, 0))
+REVERSE_ACTION_IDX = (1, 0, 3, 2)  # North<->South, East<->West
 
 STATUS_RUNNING = 0
 STATUS_EPISODE_DONE = 1
@@ -18,8 +19,12 @@ MAX_CAPSULES = 8
 
 
 class SharedMemoryBridge:
-    """Fixed-capacity C-contiguous SharedMemory bridge supporting all Pac-Man layouts
-    without reallocating shared memory or respawning worker processes across episodes.
+    """Fixed-capacity C-contiguous SharedMemory bridge for Root-Action Parallel Expectimax.
+    
+    Guidance Buffer Layout (4 Action Slots x 8 float64):
+    Each cardinal action a_idx in {0:North, 1:South, 2:East, 3:West} has its own dedicated row:
+      slot[a_idx] = [seq_id, completed_depth, q_d2, q_deep, nodes_expanded, worker_id, elapsed_ms, 0.0]
+    Because each action index is assigned to a specific worker, writes are 100% conflict-free.
     """
 
     def __init__(
@@ -32,24 +37,21 @@ class SharedMemoryBridge:
         self.num_workers = int(num_workers)
         self._is_owner = bool(create)
 
-        # Header (8 int64 = 64 bytes):
-        # [0]: seqlock_id, [1]: status, [2]: score, [3]: num_food,
-        # [4]: width, [5]: height, [6]: num_ghosts, [7]: num_capsules
+        # Header (8 int64 = 64 bytes)
         self.header_bytes = 64
-        # Entities: Pacman (2 int16) + Ghosts (MAX_GHOSTS * 3 int16) + Capsules (MAX_CAPSULES * 2 int16)
-        self.entity_count = 2 + (MAX_GHOSTS * 3) + (MAX_CAPSULES * 2)
+        # Entities: Pacman (2 int16) + Ghosts (MAX_GHOSTS * 6 int16: gx, gy, st, spawn_x, spawn_y, dir_idx)
+        # + Capsules (MAX_CAPSULES * 2 int16)
+        self.entity_count = 2 + (MAX_GHOSTS * 6) + (MAX_CAPSULES * 2)
         self.entity_bytes = self.entity_count * 2
         self.grid_offset = ((self.header_bytes + self.entity_bytes + 63) // 64) * 64
 
-        # Food mask (32x32 uint8 = 1024B) + Walls mask (32x32 uint8 = 1024B)
         self.mask_bytes = (MAX_GRID_W * MAX_GRID_H) * 2
         self.dist_offset = self.grid_offset + self.mask_bytes
-        # Precomputed 4D BFS Distance LUT (32x32x32x32 int16 = 2,097,152 bytes = 2 MB)
         self.dist_bytes = (MAX_GRID_W * MAX_GRID_H * MAX_GRID_W * MAX_GRID_H) * 2
         self.total_state_bytes = self.dist_offset + self.dist_bytes
 
-        # Guidance Buffer: per worker 8 float64 [seq_id, depth, nodes, Q_N, Q_S, Q_E, Q_W, dt_ms]
-        self.guide_bytes = self.num_workers * 8 * 8
+        # 4 Action Slots (North, South, East, West) x 8 float64
+        self.guide_bytes = 4 * 8 * 8
 
         if create:
             self.state_shm = shared_memory.SharedMemory(create=True, size=self.total_state_bytes)
@@ -78,7 +80,7 @@ class SharedMemoryBridge:
             offset=self.dist_offset,
         )
         self.guide_view = np.ndarray(
-            (self.num_workers, 8), dtype=np.float64, buffer=self.guide_shm.buf, offset=0
+            (4, 8), dtype=np.float64, buffer=self.guide_shm.buf, offset=0
         )
 
         if create:
@@ -90,8 +92,7 @@ class SharedMemoryBridge:
             self.guide_view[:, 0] = -1.0
 
     def configure_layout(self, width: int, height: int, walls_mask: np.ndarray, dist_grid: np.ndarray):
-        """Dipanggil 1 kali di awal episode untuk memuat topologi dinding & matriks jarak BFS."""
-        self.header_view[0] = 1  # Odd seqlock
+        self.header_view[0] = 1
         self.header_view[4] = int(width)
         self.header_view[5] = int(height)
         self.walls_view[:] = 1
@@ -100,9 +101,8 @@ class SharedMemoryBridge:
         self.guide_view[:, 0] = -1.0
         self.header_view[0] = 0
 
-    def write_state_snapshot(self, state, seq_id: int) -> None:
-        """[TACTICAL CORE 0] Menulis GameState ke SharedMemory dalam < 0.03 ms dengan Seqlock."""
-        self.header_view[0] = (seq_id << 1) | 1  # Ganjil = sedang menulis
+    def write_state_snapshot(self, state, seq_id: int, ghost_spawns: list[tuple[int, int]]) -> None:
+        self.header_view[0] = (seq_id << 1) | 1  # Odd = writing
 
         w = int(self.header_view[4])
         h = int(self.header_view[5])
@@ -117,14 +117,20 @@ class SharedMemoryBridge:
         for g_i in range(num_g):
             g = ghosts[g_i]
             gx, gy = g.getPosition()
+            sp_x, sp_y = ghost_spawns[g_i] if g_i < len(ghost_spawns) else (int(gx), int(gy))
+            dir_str = g.getDirection() if hasattr(g, "getDirection") else "Stop"
+            dir_idx = ACTION_TO_IDX.get(dir_str, -1)
             self.entity_view[idx] = int(gx)
             self.entity_view[idx + 1] = int(gy)
             self.entity_view[idx + 2] = int(g.scaredTimer)
-            idx += 3
+            self.entity_view[idx + 3] = int(sp_x)
+            self.entity_view[idx + 4] = int(sp_y)
+            self.entity_view[idx + 5] = int(dir_idx)
+            idx += 6
 
         capsules = state.getCapsules()
         num_c = min(len(capsules), MAX_CAPSULES)
-        c_base = 2 + (MAX_GHOSTS * 3)
+        c_base = 2 + (MAX_GHOSTS * 6)
         for c_i in range(num_c):
             cx, cy = capsules[c_i]
             self.entity_view[c_base + c_i * 2] = int(cx)
@@ -138,10 +144,9 @@ class SharedMemoryBridge:
         self.header_view[6] = num_g
         self.header_view[7] = num_c
 
-        self.header_view[0] = seq_id << 1  # Genap = selesai menulis
+        self.header_view[0] = seq_id << 1  # Even = write complete
 
     def read_state_snapshot(self) -> tuple:
-        """[STRATEGIC CORES 1-3] Membaca snapshot state secara atomik dengan verifikasi Seqlock."""
         seq_before = int(self.header_view[0])
         status = int(self.header_view[1])
         if status != STATUS_RUNNING:
@@ -169,10 +174,19 @@ class SharedMemoryBridge:
 
         ghost_list = []
         for g_i in range(num_g):
-            base = 2 + g_i * 3
-            ghost_list.append((int(entities[base]), int(entities[base + 1]), int(entities[base + 2])))
+            base = 2 + g_i * 6
+            ghost_list.append(
+                (
+                    int(entities[base]),
+                    int(entities[base + 1]),
+                    int(entities[base + 2]),
+                    int(entities[base + 3]),
+                    int(entities[base + 4]),
+                    int(entities[base + 5]),
+                )
+            )
 
-        c_base = 2 + (MAX_GHOSTS * 3)
+        c_base = 2 + (MAX_GHOSTS * 6)
         capsules = []
         for c_i in range(num_c):
             capsules.append((int(entities[c_base + c_i * 2]), int(entities[c_base + c_i * 2 + 1])))
@@ -190,49 +204,48 @@ class SharedMemoryBridge:
         }
         return STATUS_RUNNING, true_seq_id, snapshot
 
-    def write_strategic_guidance(
-        self, worker_id: int, seq_id: int, depth: int, nodes: int, q_values: np.ndarray, elapsed_ms: float
+    def write_action_guidance(
+        self,
+        action_idx: int,
+        seq_id: int,
+        completed_depth: int,
+        q_d2: float,
+        q_deep: float,
+        nodes: int,
+        worker_id: int,
+        elapsed_ms: float,
     ) -> None:
-        slot = self.guide_view[worker_id]
-        slot[3:7] = q_values
-        slot[1] = float(depth)
-        slot[2] = float(nodes)
-        slot[7] = float(elapsed_ms)
-        slot[0] = float(seq_id)
+        """Writes iterative-deepening result for a single root action."""
+        slot = self.guide_view[action_idx]
+        slot[1] = float(completed_depth)
+        slot[2] = float(q_d2)
+        slot[3] = float(q_deep)
+        slot[4] = float(nodes)
+        slot[5] = float(worker_id)
+        slot[6] = float(elapsed_ms)
+        slot[0] = float(seq_id)  # Commit seq_id last
 
-    def read_latest_guidance(self, current_seq_id: int, max_staleness: int = 2) -> dict | None:
-        best_q = None
-        best_depth = 0
-        best_age = 999
+    def read_action_guidances(self, current_seq_id: int) -> dict:
+        """Reads all completed root-action evaluations matching current_seq_id."""
+        results = {}
         total_nodes = 0
-        exact_match_count = 0
-
-        for w_i in range(self.num_workers):
-            slot = self.guide_view[w_i]
+        max_depth = 2
+        for a_idx in range(4):
+            slot = self.guide_view[a_idx]
             comp_seq = int(slot[0])
-            if comp_seq <= 0:
-                continue
-            age = current_seq_id - comp_seq
-            if 0 <= age <= max_staleness:
-                if age == 0:
-                    exact_match_count += 1
-                depth = int(slot[1])
-                nodes = int(slot[2])
+            if comp_seq == current_seq_id:
+                d = int(slot[1])
+                q_d2 = float(slot[2])
+                q_deep = float(slot[3])
+                nodes = int(slot[4])
                 total_nodes += nodes
-                if (age < best_age) or (age == best_age and depth > best_depth):
-                    best_depth = depth
-                    best_age = age
-                    best_q = slot[3:7].copy()
-
-        if best_q is None:
-            return None
-
+                if d > max_depth:
+                    max_depth = d
+                results[a_idx] = (d, q_d2, q_deep, nodes)
         return {
-            "q_values": best_q,
-            "depth": best_depth,
-            "staleness": best_age,
-            "nodes": total_nodes,
-            "fresh_workers": exact_match_count,
+            "actions": results,
+            "total_nodes": total_nodes,
+            "max_depth": max_depth,
         }
 
     def set_status(self, status_code: int) -> None:

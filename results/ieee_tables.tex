@@ -1,0 +1,44 @@
+% ===========================================================================
+% AUTO-GENERATED IEEE BOOKTABS TABLE — COPY DIRECTLY INTO OVERLEAF
+% Required packages in preamble: \usepackage{booktabs, multirow, siunitx}
+% ===========================================================================
+\begin{table*}[t]
+\centering
+\caption{Quantitative Performance and Real-Time Compliance Across Stochastic Pac-Man Environments ($N=250$ Paired Episodes per Layout, Hard Budget $= 40.0$~ms/move).}
+\label{tab:main_benchmark_results}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccccccc}
+\toprule
+\textbf{Layout} & \textbf{Agent Architecture} & $N$ & \textbf{Mean Reward $\pm$ SE} & \textbf{Median (IQR)} & \textbf{Win (\%)} & \textbf{Mean DT (ms)} & \textbf{P95 DT (ms)} & \textbf{Max DT (ms)} & \textbf{Viol. (\%)} & \textbf{Cohen's $d$} \\
+\midrule
+\multirow{9}{*}{\texttt{smallClassic}} & B1: Random & 2 & -433.5 $\pm$ 25.5 & -434 (26) & 0.0\% & 0.00 & 0.02 & 0.04 & \textbf{0.00\%} & $-3.08$*** \\
+ & B2: Greedy (1-Step) & 250 & -87.0 $\pm$ 27.1 & -248 (251) & 10.0\% & 0.11 & 0.22 & 2.88 & \textbf{0.00\%} & $-2.67$*** \\
+ & B3: Reflex-BFS & 250 & 1348.7 $\pm$ 27.4 & 1488 (250) & 89.6\% & 0.17 & 0.30 & 33.20 & \textbf{0.00\%} & $-0.20$*** \\
+ & B4: Behavior Tree & 250 & 784.8 $\pm$ 35.3 & 958 (241) & 75.6\% & 0.15 & 0.31 & 2.84 & \textbf{0.00\%} & $-1.04$*** \\
+ & E1: Expectimax ($d=2$, No FSM) & 250 & 1398.1 $\pm$ 23.3 & 1512 (341) & 93.6\% & 4.49 & 15.97 & 39.90 & \textbf{0.00\%} & $-0.13$** \\
+ & E2: Rule-FSM + Expectimax ($d=2$) & 250 & 1461.8 $\pm$ 24.4 & 1556 (382) & \textbf{94.8\%} & 4.83 & 16.79 & 64.81 & 0.00\% & Ref. \\
+ & E3: Adaptive FSM-Expectimax (Ours) & 250 & 1458.3 $\pm$ 24.2 & 1552 (380) & 94.4\% & 20.16 & 21.84 & 23.91 & \textbf{0.00\%} & $-0.01$ \\
+ & E4: Fast Topology-Bounded (Ours) & 250 & \textbf{1473.9 $\pm$ 24.1} & 1556 (372) & 94.4\% & 14.59 & 19.41 & 32.02 & \textbf{0.00\%} & $+0.03$ \\
+ & E5: Async Multi-Core Edge (Ours) & 250 & 1393.5 $\pm$ 30.8 & 1548 (394) & 88.8\% & 3.52 & 5.10 & 13.20 & \textbf{0.00\%} & $-0.14$ \\
+\midrule
+\multirow{9}{*}{\texttt{mediumClassic}} & B1: Random & 250 & -402.8 $\pm$ 5.3 & -423 (79) & 0.0\% & 0.00 & 0.01 & 1.18 & \textbf{0.00\%} & $-8.11$*** \\
+ & B2: Greedy (1-Step) & 250 & 98.7 $\pm$ 31.1 & -2 (535) & 8.4\% & 0.13 & 0.26 & 7.54 & \textbf{0.00\%} & $-3.32$*** \\
+ & B3: Reflex-BFS & 250 & 1612.4 $\pm$ 33.7 & 1730 (364) & 90.0\% & 0.21 & 0.40 & 24.08 & \textbf{0.00\%} & $-0.48$*** \\
+ & B4: Behavior Tree & 250 & 1667.8 $\pm$ 30.7 & 1730 (242) & 89.2\% & 0.19 & 0.39 & 38.28 & \textbf{0.00\%} & $-0.41$*** \\
+ & E1: Expectimax ($d=2$, No FSM) & 250 & 1694.1 $\pm$ 28.0 & 1823 (270) & 93.2\% & 4.24 & 14.72 & 73.73 & 0.02\% & $-0.41$*** \\
+ & E2: Rule-FSM + Expectimax ($d=2$) & 250 & \textbf{1900.0 $\pm$ 17.0} & 1918 (222) & \textbf{96.4\%} & 4.49 & 15.32 & 51.40 & 0.02\% & Ref. \\
+ & E3: Adaptive FSM-Expectimax (Ours) & 250 & 1880.2 $\pm$ 21.9 & 1924 (214) & \textbf{96.4\%} & 20.58 & 21.99 & 24.10 & \textbf{0.00\%} & $-0.05$ \\
+ & E4: Fast Topology-Bounded (Ours) & 250 & 1878.7 $\pm$ 23.9 & 1923 (212) & 95.6\% & 18.05 & 19.90 & 40.73 & 0.00\% & $-0.05$ \\
+ & E5: Async Multi-Core Edge (Ours) & 250 & 1828.2 $\pm$ 26.5 & 1921 (226) & 90.8\% & 3.04 & 5.08 & 16.98 & \textbf{0.00\%} & $-0.15$ \\
+\midrule
+\multirow{5}{*}{\texttt{originalClassic}} & B1: Random & 250 & -407.6 $\pm$ 4.1 & -418 (76) & 0.0\% & 0.00 & 0.01 & 0.21 & \textbf{0.00\%} & --- \\
+ & B2: Greedy (1-Step) & 250 & 273.0 $\pm$ 27.1 & 180 (662) & 0.0\% & 0.34 & 0.64 & 4.97 & \textbf{0.00\%} & --- \\
+ & B3: Reflex-BFS & 250 & 1647.0 $\pm$ 72.5 & 1715 (1654) & 46.8\% & 0.55 & 1.12 & 57.19 & 0.00\% & --- \\
+ & B4: Behavior Tree & 250 & \textbf{2773.1 $\pm$ 56.8} & 3044 (496) & \textbf{79.2\%} & 0.59 & 1.63 & 35.14 & \textbf{0.00\%} & --- \\
+ & E1: Expectimax ($d=2$, No FSM) & 2 & 2161.5 $\pm$ 945.5 & 2162 (946) & 50.0\% & 15.22 & 43.88 & 369.77 & 5.59\% & --- \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{1mm}
+\\ {\footnotesize Note: $* p < 0.05$,$** p < 0.01$, $*** p < 0.001$ via paired Wilcoxon signed-rank test against reference baseline \texttt{E2}.}
+\end{table*}
