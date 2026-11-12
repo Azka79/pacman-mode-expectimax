@@ -348,8 +348,11 @@ class TimedAgentWrapper:
         }
 
 
-def get_agent_catalog() -> dict:
+def get_agent_catalog(ablate: tuple[str, ...] = ()) -> dict:
     """Returns centralized registry of all baseline and proposed agents."""
+    ablate_tuple = tuple(ablate) if ablate else ()
+    ablate_suffix = f"_ablate_{'_'.join(ablate_tuple)}" if ablate_tuple else ""
+
     catalog = {
         "B1": {
             "id": "B1_Random",
@@ -436,14 +439,14 @@ def get_agent_catalog() -> dict:
             "factory": lambda: E4FastBoundedExpectimaxAgent(),
         },
         "E5": {
-            "id": "E5_AsyncTopology_MultiCore_Edge",
+            "id": f"E5_AsyncTopology_MultiCore_Edge{ablate_suffix}",
             "category": "Main Edge Contribution",
-            "role": "Baseline Edge Architecture (v0) — Async Multi-Core FSM-Expectimax",
-            "fsm": "Core 0: O(1) 4-Mode Rule FSM + Guidance Fusion",
-            "evaluator": "SharedMemory + NumPy Matrix Evaluator",
-            "search": "Cores 1-3: Asynchronous Parallel Expectimax",
+            "role": "Edge Architecture — Async Multi-Core FSM v2 + Guard + Pocket Filter",
+            "fsm": f"Core 0: ModeFSMv2 (Hysteresis + Smooth Weights) + Guard {list(ablate_tuple) if ablate_tuple else '[Full]'}",
+            "evaluator": "UnifiedEvaluator + O(1) Multi-Source BFS FoodField",
+            "search": "Core 0 Flat D2 + Cores 1-3 Parallel Expectimax",
             "budget": "Non-Blocking Tactical Loop on Core 0",
-            "factory": lambda: AsyncTopologyExpectimaxAgent(num_workers=3),
+            "factory": lambda: AsyncTopologyExpectimaxAgent(num_workers=3, ablate=ablate_tuple),
         },
     }
 
@@ -511,13 +514,13 @@ def print_session_header(args, catalog: dict):
     selected = ", ".join(f"{k} ({catalog[k]['id']})" for k in args.agents)
     last_seed = args.base_seed + args.episodes - 1
 
-    STYLE.title("PAC-MAN MODE-GUIDED ADAPTIVE EXPECTIMAX", "Real-Time Benchmark Suite (Phase P0)")
+    STYLE.title("PAC-MAN MODE-GUIDED ADAPTIVE EXPECTIMAX", "Real-Time Benchmark Suite (Phase P3)")
     STYLE.kv("Timestamp", f"{now_str}{pipe}Git: {git_hash}")
     STYLE.kv("Runtime", f"Python {py_ver}{pipe}{os_info}{pipe}{cpu_count} logical CPUs")
     if cpu_temp != "N/A":
         STYLE.kv("RPi5 Hardware", f"Temp: {cpu_temp}°C{pipe}Throttled: {throttled}")
     STYLE.kv("Decision Budget", f"{TIME_BUDGET_MS:.1f} ms/move{pipe}Max Steps: {args.max_steps}/ep")
-    STYLE.kv("Ghost Policy", f"{args.ghost.capitalize()}Ghost")
+    STYLE.kv("Ghost Policy", f"{args.ghost.capitalize()}Ghost{pipe}Ablate: {args.ablate or 'None'}")
     STYLE.kv("Agents", selected)
     STYLE.kv("Layouts", ", ".join(args.layouts))
     STYLE.kv("Protocol", f"{args.episodes} paired episodes/config{pipe}seeds {args.base_seed}..{last_seed}")
@@ -564,7 +567,7 @@ def print_agent_catalog_table(catalog: dict):
     print(
         "  "
         + STYLE.paint("Usage", "dim")
-        + "  python -m experiments.runner --agents E4 --layouts originalClassic --episodes 250 --ghost random\n"
+        + "  python -m experiments.runner --agents E5 --layouts smallClassic --episodes 250 --ablate no_hysteresis\n"
     )
 
 
@@ -658,11 +661,18 @@ def run_benchmark(
     stalls_so_far = 0
     violations_so_far = 0
 
-    # Warm-up BFS distance cache once before starting episode timer loop
+    # Warm-up BFS distance cache AND Numba JIT compilation before starting episode timer loop!
     dummy_game = rules.newGame(
         lay, RandomAgent(), [ghostAgents.RandomGhost(1)], textDisplay.NullGraphics(), quiet=True, catchExceptions=False
     )
     get_maze_distance_cache(dummy_game.state)
+    warmup_agent = agent_factory()
+    if hasattr(warmup_agent, "registerInitialState"):
+        warmup_agent.registerInitialState(dummy_game.state)
+    if hasattr(warmup_agent, "get_action"):
+        warmup_agent.get_action(dummy_game.state)
+    if hasattr(warmup_agent, "final"):
+        warmup_agent.final(dummy_game.state)
 
     STYLE.heading("Evaluation")
     bar = ProgressBar(num_episodes)
@@ -670,7 +680,6 @@ def run_benchmark(
         bar.update(0, _empty_metrics())
     t_start_bench = time.perf_counter()
 
-    # Single clean instantiation per episode inside loop (fixes D9)
     for ep in range(num_episodes):
         gc.collect()
         seed = base_seed + ep
@@ -822,7 +831,7 @@ def print_final_comparison_table(all_results: list):
         return
     columns = (
         ("Layout", 15, "<"),
-        ("Agent ID", 32, "<"),
+        ("Agent ID", 36, "<"),
         ("Eps", 4, ">"),
         (f"Mean Reward {STYLE.pm} SE", 18, ">"),
         ("Win % (95% CI)", 18, ">"),
@@ -834,7 +843,7 @@ def print_final_comparison_table(all_results: list):
     sep = STYLE.sep()
     table_width = 2 + sum(w for _, w, _ in columns) + 3 * (len(columns) - 1)
 
-    STYLE.title("FINAL SESSION SUMMARY", "Consolidated Experimental Results (Phase P0)", table_width)
+    STYLE.title("FINAL SESSION SUMMARY", "Consolidated Experimental Results (Phase P3)", table_width)
     print("  " + sep.join(STYLE.paint(_cell(name, w, a), "bold") for name, w, a in columns))
     print(STYLE.rule(table_width, heavy=False))
     for res in all_results:
@@ -860,7 +869,6 @@ def print_final_comparison_table(all_results: list):
 
 
 def main():
-    catalog = get_agent_catalog()
     parser = argparse.ArgumentParser(
         description="Unified Custom Benchmark Runner for Pac-Man Expectimax Research"
     )
@@ -873,7 +881,6 @@ def main():
         "--agents",
         nargs="+",
         default=["E1", "E2", "E3", "E4"],
-        choices=list(catalog.keys()),
         help="Pilih satu atau beberapa kode agen (contoh: --agents B3 B4 E1 E4 E5)",
     )
     parser.add_argument(
@@ -898,12 +905,25 @@ def main():
         default=3000,
         help="Batas langkah maksimum per episode sebelum dianggap macet/stalled (default: 3000)",
     )
+    parser.add_argument(
+        "--ablate",
+        nargs="*",
+        default=[],
+        choices=["no_hysteresis", "no_guard", "no_pocket", "no_horizon", "no_tt", "no_pondering", "no_inference"],
+        help="Flag ablasi komponen (contoh: --ablate no_hysteresis atau --ablate no_guard)",
+    )
     parser.add_argument("--gui", action="store_true", help="Tampilkan visualisasi GUI Pac-Man")
     args = parser.parse_args()
+
+    catalog = get_agent_catalog(ablate=tuple(args.ablate))
 
     if args.list_agents:
         print_agent_catalog_table(catalog)
         return
+
+    for k in args.agents:
+        if k not in catalog:
+            raise ValueError(f"Kode agen '{k}' tidak dikenali. Pilihan: {list(catalog.keys())}")
 
     print_session_header(args, catalog)
 
