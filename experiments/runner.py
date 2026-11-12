@@ -1,22 +1,14 @@
-"""Unified Experiment Runner for Pac-Man Mode-Guided Adaptive Expectimax Research.
+"""Unified Experiment Runner for Pac-Man Mode-Guided Adaptive Expectimax Research (Phase P0).
 
 Examples:
-    # 1. Lihat katalog lengkap seluruh agen (B1-B5, E1-E4, L1) dalam format tabel:
+    # 1. Lihat katalog lengkap seluruh agen:
     python -m experiments.runner --list-agents
 
-    # 2. Jalankan 250 episode untuk 1 agen spesifik (dicicil satu per satu agar ringan):
-    python -m experiments.runner --agents E4 --layouts smallClassic --episodes 250
-    python -m experiments.runner --agents E4 --layouts mediumClassic --episodes 250
-    python -m experiments.runner --agents E4 --layouts originalClassic --episodes 250
+    # 2. Jalankan baseline Fase P0 pada 3 layout utama (N=250, RandomGhost):
+    python -m experiments.runner --agents B3 B4 E1 E4 E5 --layouts smallClassic mediumClassic originalClassic --episodes 250 --ghost random
 
-    # 3. Jalankan seluruh baseline reaktif (B1-B4) sekaligus:
-    python -m experiments.runner --agents B1 B2 B3 B4 --layouts smallClassic --episodes 250
-
-    # 4. Jalankan ablasi utama paper (E1, E2, E3, E4) pada 1 layout:
-    python -m experiments.runner --agents E1 E2 E3 E4 --layouts mediumClassic --episodes 250
-
-    # 5. Jalankan demo interaktif dengan GUI:
-    python -m experiments.runner --agents L1 E4 --layouts smallClassic --episodes 1 --gui
+    # 3. Uji generalisasi melawan DirectionalGhost dengan batas langkah 3000:
+    python -m experiments.runner --agents E4 E5 --layouts mediumClassic --episodes 50 --ghost directional --max-steps 3000
 """
 
 import gc
@@ -40,12 +32,23 @@ import pacman as berkeley_pacman
 import ghostAgents
 import textDisplay
 from config import TIME_BUDGET_MS, EVAL_EPISODES
-from experiments.telemetry import TelemetryLogger
+from experiments.telemetry import TelemetryLogger, get_git_provenance, get_rpi_hardware_telemetry
 from evaluator.maze_distance import get_maze_distance_cache
 from evaluator.manual_evaluator import ManualHeuristicEvaluator
 from agents.baselines import RandomAgent, GreedyAgent, ReflexAgent, BehaviorTreeAgent
 from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
 from agents.adaptive_expectimax import E3AdaptiveExpectimaxAgent, E4FastBoundedExpectimaxAgent
+
+AVAILABLE_LAYOUTS = [
+    "smallClassic",
+    "mediumClassic",
+    "originalClassic",
+    "capsuleClassic",
+    "trickyClassic",
+    "trappedClassic",
+    "minimaxClassic",
+    "contestClassic",
+]
 
 
 class Style:
@@ -77,7 +80,7 @@ class Style:
     @property
     def width(self) -> int:
         columns = shutil.get_terminal_size((100, 20)).columns - 1
-        return max(60, min(columns, 100))
+        return max(60, min(columns, 108))
 
     def paint(self, text: str, *names: str) -> str:
         if not self.color or not names:
@@ -114,7 +117,6 @@ STYLE = Style()
 
 
 def _format_duration(seconds: float) -> str:
-    """Formats seconds into MM:SS or HH:MM:SS string."""
     seconds = max(0.0, float(seconds))
     m, s = divmod(int(round(seconds)), 60)
     h, m = divmod(m, 60)
@@ -128,11 +130,11 @@ def _cell(text: str, width: int, align: str = "<") -> str:
 
 
 class ProgressBar:
-    """Keras-style single-line terminal progress bar with live metrics."""
+    """Single-line terminal progress bar with live oscillation and timing metrics."""
 
     CLEAR_LINE = "\033[K"
 
-    def __init__(self, total: int, width: int = 30, min_interval: float = 0.08):
+    def __init__(self, total: int, width: int = 26, min_interval: float = 0.08):
         self.total = max(1, int(total))
         self.width = width
         self.min_interval = min_interval
@@ -151,10 +153,7 @@ class ProgressBar:
         if done >= self.total:
             return STYLE.paint(full * self.width, "green")
         remaining = max(0, self.width - filled - 1)
-        return (
-            STYLE.paint(full * filled + head, "green")
-            + STYLE.paint(empty * remaining, "dim")
-        )
+        return STYLE.paint(full * filled + head, "green") + STYLE.paint(empty * remaining, "dim")
 
     @staticmethod
     def _format_rate(per_episode: float) -> str:
@@ -167,6 +166,7 @@ class ProgressBar:
             ("win", f"{metrics['win_pct']:.1f}%", False),
             ("reward", f"{metrics['reward_mean']:.1f} {STYLE.pm} {metrics['reward_se']:.1f}", False),
             ("steps", f"{metrics['steps_mean']:.1f}", False),
+            ("rev", f"{metrics['revisit_mean']*100:.1f}%", metrics["revisit_mean"] > 0.15),
             ("dt", f"{metrics['dt_mean']:.2f}ms", False),
             ("viol", f"{metrics['violations']}", metrics["violations"] > 0),
         ]
@@ -213,34 +213,84 @@ class ProgressBar:
 
 
 class TimedAgentWrapper:
+    """Wraps a Pac-Man agent to record decision latency, oscillation trace, and max-step cutoff."""
+
     __slots__ = (
         "agent",
+        "max_steps",
+        "game",
+        "stalled",
         "dt_ms_list",
         "violations",
         "search_depths",
         "search_nodes",
         "search_timeouts",
+        "positions",
+        "initial_food",
+        "last_food_count",
+        "current_no_food_streak",
+        "max_no_food_streak",
+        "stall_window_steps",
     )
 
-    def __init__(self, agent):
+    def __init__(self, agent, max_steps: int = 3000):
         self.agent = agent
+        self.max_steps = max(1, int(max_steps))
+        self.game = None
+        self.stalled = False
         self.dt_ms_list = []
         self.violations = 0
         self.search_depths = []
         self.search_nodes = []
         self.search_timeouts = 0
+        self.positions = []
+        self.initial_food = 0
+        self.last_food_count = 0
+        self.current_no_food_streak = 0
+        self.max_no_food_streak = 0
+        self.stall_window_steps = 0
 
     def registerInitialState(self, state):
+        self.stalled = False
         self.dt_ms_list.clear()
         self.violations = 0
         self.search_depths.clear()
         self.search_nodes.clear()
         self.search_timeouts = 0
+        self.positions.clear()
+        self.initial_food = state.getNumFood()
+        self.last_food_count = self.initial_food
+        self.current_no_food_streak = 0
+        self.max_no_food_streak = 0
+        self.stall_window_steps = 0
+
         get_maze_distance_cache(state)
         if hasattr(self.agent, "registerInitialState"):
             self.agent.registerInitialState(state)
 
     def getAction(self, state):
+        # Record position & food progress for oscillation / stall telemetry
+        pos = state.getPacmanPosition()
+        self.positions.append((int(pos[0]), int(pos[1])))
+
+        cur_food = state.getNumFood()
+        if cur_food < self.last_food_count:
+            self.current_no_food_streak = 0
+            self.last_food_count = cur_food
+        else:
+            self.current_no_food_streak += 1
+            if self.current_no_food_streak > self.max_no_food_streak:
+                self.max_no_food_streak = self.current_no_food_streak
+            if self.current_no_food_streak >= 50:
+                self.stall_window_steps += 1
+
+        # Enforce --max-steps cutoff to prevent infinite oscillation loops (D10)
+        if len(self.dt_ms_list) >= self.max_steps:
+            self.stalled = True
+            if self.game is not None:
+                self.game.gameOver = True
+            return "Stop"
+
         berkeley_pacman.GameState.explored.clear()
         gc_was_enabled = gc.isenabled()
         gc.disable()
@@ -264,17 +314,43 @@ class TimedAgentWrapper:
         if dt_ms > TIME_BUDGET_MS:
             self.violations += 1
         return action
-    
+
     def final(self, state):
-        """Diteruskan oleh Berkeley Game.run() saat episode berakhir (Win/Lose)."""
         if hasattr(self.agent, "final"):
             self.agent.final(state)
+
+    def compute_trajectory_metrics(self, final_state) -> dict:
+        steps = len(self.positions)
+        if steps == 0:
+            return {
+                "revisit_ratio": 0.0,
+                "unique_ratio": 1.0,
+                "stall_steps": 0,
+                "steps_per_pellet": 0.0,
+            }
+
+        # Revisit ratio: fraction of steps t >= 2 where pos[t] == pos[t - 2] (A-B-A oscillation)
+        if steps >= 3:
+            aba_count = sum(1 for t in range(2, steps) if self.positions[t] == self.positions[t - 2])
+            revisit_ratio = aba_count / float(steps - 2)
+        else:
+            revisit_ratio = 0.0
+
+        unique_ratio = len(set(self.positions)) / float(steps)
+        pellets_eaten = max(1, self.initial_food - final_state.getNumFood())
+        steps_per_pellet = steps / float(pellets_eaten)
+
+        return {
+            "revisit_ratio": revisit_ratio,
+            "unique_ratio": unique_ratio,
+            "stall_steps": self.max_no_food_streak,
+            "steps_per_pellet": steps_per_pellet,
+        }
 
 
 def get_agent_catalog() -> dict:
     """Returns centralized registry of all baseline and proposed agents."""
     catalog = {
-        # --- CLASSICAL HEURISTIC & REACTIVE BASELINES (B1 - B4) ---
         "B1": {
             "id": "B1_Random",
             "category": "Classical Baseline",
@@ -315,7 +391,6 @@ def get_agent_catalog() -> dict:
             "budget": "O(|A|) with O(1) BFS Cache",
             "factory": lambda: BehaviorTreeAgent(),
         },
-        # --- PROGRESSIVE EXPECTIMAX ABLATION & MAIN CONTRIBUTIONS (E1 - E4) ---
         "E1": {
             "id": "E1_Expectimax_D2_NoFSM",
             "category": "Expectimax Ablation",
@@ -346,37 +421,32 @@ def get_agent_catalog() -> dict:
             "role": "Main Contribution 1 — Real-Time Adaptive Iterative-Deepening Expectimax",
             "fsm": "Enabled (4-Mode Rule FSM + Root Soft Guidance)",
             "evaluator": "ManualHeuristicEvaluator",
-            "search": "Adaptive Iterative Deepening (d=1..6, strict full-depth commit)",
-            "budget": "25.0 ms internal deadline (40 ms real-time target)",
-            "factory": lambda: E3AdaptiveExpectimaxAgent(
-                # max_depth=6, internal_deadline_s=0.025
-            ),
+            "search": "Adaptive Iterative Deepening (d=1..5, bitmasked clock polling)",
+            "budget": "20.0 ms internal deadline (40 ms real-time target)",
+            "factory": lambda: E3AdaptiveExpectimaxAgent(),
         },
         "E4": {
             "id": "E4_FSM_FastBounded_Expectimax",
             "category": "Main Contribution",
-            "role": "Main Contribution 2 (Proposed Best) — Fast Topology-Bounded Adaptive Expectimax",
+            "role": "Main Contribution 2 — Fast Topology-Bounded Adaptive Expectimax",
             "fsm": "Enabled (4-Mode Rule FSM + Root Soft Guidance)",
             "evaluator": "Fast O(1) 2D-Slice ManualHeuristic (Root-cached pellets)",
-            "search": "Topology-Bounded Iterative Deepening (d<=3 compact, d<=4 large)",
-            "budget": "24.8 ms internal deadline + GC Timing Guard",
-            "factory": lambda: E4FastBoundedExpectimaxAgent(
-                # max_depth=6, internal_deadline_s=0.0248
-            ),
+            "search": "Multi-Horizon Blended Iterative Deepening (d<=3 compact, d<=4 large)",
+            "budget": "18.0 ms internal deadline + GC Timing Guard",
+            "factory": lambda: E4FastBoundedExpectimaxAgent(),
         },
         "E5": {
             "id": "E5_AsyncTopology_MultiCore_Edge",
             "category": "Main Edge Contribution",
-            "role": "Proposed Edge Architecture — Lock-Free Async Multi-Core FSM-Expectimax",
-            "fsm": "Core 0: O(1) 4-Mode Rule FSM + Staleness-Aware Guidance Fusion",
-            "evaluator": "Zero-Copy SharedMemory + O(1) NumPy Matrix Evaluator",
-            "search": "Cores 1-3: Asynchronous Horizon-Parallel Expectimax (d=2, 3, 4)",
-            "budget": "Lock-Free Non-Blocking (< 2 ms Tactical Loop on Core 0)",
+            "role": "Baseline Edge Architecture (v0) — Async Multi-Core FSM-Expectimax",
+            "fsm": "Core 0: O(1) 4-Mode Rule FSM + Guidance Fusion",
+            "evaluator": "SharedMemory + NumPy Matrix Evaluator",
+            "search": "Cores 1-3: Asynchronous Parallel Expectimax",
+            "budget": "Non-Blocking Tactical Loop on Core 0",
             "factory": lambda: AsyncTopologyExpectimaxAgent(num_workers=3),
         },
     }
 
-    # --- EXTERNAL / HYBRID LAYA AI SEMANTIC ROUTER AGENTS (B5, L1) ---
     try:
         from agents.laya_agent import LayaDirectActionAgent, LayaHybridExpectimaxAgent
 
@@ -429,21 +499,25 @@ CATEGORY_COLORS = {
 
 
 def print_session_header(args, catalog: dict):
-    """Prints a professional experiment session header with system & protocol metadata."""
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     py_ver = platform.python_version()
     os_info = f"{platform.system()} {platform.release()} ({platform.machine()})"
     cpu_count = os.cpu_count() or 1
+    git_hash = get_git_provenance()
+    cpu_temp, throttled = get_rpi_hardware_telemetry()
     total_runs = len(args.agents) * len(args.layouts)
     total_eps = total_runs * args.episodes
     pipe = STYLE.sep()
     selected = ", ".join(f"{k} ({catalog[k]['id']})" for k in args.agents)
     last_seed = args.base_seed + args.episodes - 1
 
-    STYLE.title("PAC-MAN MODE-GUIDED ADAPTIVE EXPECTIMAX", "Real-Time Benchmark Suite")
-    STYLE.kv("Timestamp", now_str)
+    STYLE.title("PAC-MAN MODE-GUIDED ADAPTIVE EXPECTIMAX", "Real-Time Benchmark Suite (Phase P0)")
+    STYLE.kv("Timestamp", f"{now_str}{pipe}Git: {git_hash}")
     STYLE.kv("Runtime", f"Python {py_ver}{pipe}{os_info}{pipe}{cpu_count} logical CPUs")
-    STYLE.kv("Decision Budget", f"{TIME_BUDGET_MS:.1f} ms/move{pipe}25 Hz frame rate")
+    if cpu_temp != "N/A":
+        STYLE.kv("RPi5 Hardware", f"Temp: {cpu_temp}°C{pipe}Throttled: {throttled}")
+    STYLE.kv("Decision Budget", f"{TIME_BUDGET_MS:.1f} ms/move{pipe}Max Steps: {args.max_steps}/ep")
+    STYLE.kv("Ghost Policy", f"{args.ghost.capitalize()}Ghost")
     STYLE.kv("Agents", selected)
     STYLE.kv("Layouts", ", ".join(args.layouts))
     STYLE.kv("Protocol", f"{args.episodes} paired episodes/config{pipe}seeds {args.base_seed}..{last_seed}")
@@ -455,7 +529,6 @@ def print_session_header(args, catalog: dict):
 
 
 def print_agent_catalog_table(catalog: dict):
-    """Prints a formatted specification table of all registered agents."""
     widths = (4, 32, 22)
     order = ["B1", "B2", "B3", "B4", "B5", "E1", "E2", "E3", "E4", "E5", "L1"]
     rows = [(k, catalog[k]) for k in order if k in catalog]
@@ -463,9 +536,14 @@ def print_agent_catalog_table(catalog: dict):
     table_width = 2 + sum(widths) + 3 * len(widths) + mech_width
     sep = STYLE.sep()
 
-    header = "  " + sep.join(
-        STYLE.paint(_cell(text, w), "bold") for text, w in zip(("Code", "Agent Identifier", "Category"), widths)
-    ) + sep + STYLE.paint("Search / Decision Mechanism", "bold")
+    header = (
+        "  "
+        + sep.join(
+            STYLE.paint(_cell(text, w), "bold") for text, w in zip(("Code", "Agent Identifier", "Category"), widths)
+        )
+        + sep
+        + STYLE.paint("Search / Decision Mechanism", "bold")
+    )
 
     STYLE.title("AGENT CATALOG", "Pac-Man Expectimax Research Repository", table_width)
     print(header)
@@ -486,7 +564,7 @@ def print_agent_catalog_table(catalog: dict):
     print(
         "  "
         + STYLE.paint("Usage", "dim")
-        + "  python -m experiments.runner --agents E4 --layouts originalClassic --episodes 250\n"
+        + "  python -m experiments.runner --agents E4 --layouts originalClassic --episodes 250 --ghost random\n"
     )
 
 
@@ -498,9 +576,10 @@ def print_agent_info_banner(
     layout_name: str,
     num_episodes: int,
     base_seed: int,
+    ghost_type: str,
+    max_steps: int,
     use_gui: bool,
 ):
-    """Prints a detailed specification banner before executing an agent benchmark."""
     lay = load_berkeley_layout(layout_name)
     num_ghosts = lay.getNumGhosts() if lay else "?"
     width, height = (lay.width, lay.height) if lay else ("?", "?")
@@ -521,12 +600,12 @@ def print_agent_info_banner(
     print(STYLE.rule(heavy=False))
     STYLE.kv(
         "Environment",
-        f"{layout_name}{pipe}{width}x{height} ({cells} cells){pipe}{num_ghosts} ghosts (branching <= {branch_factor})",
+        f"{layout_name}{pipe}{width}x{height} ({cells} cells){pipe}{num_ghosts} {ghost_type.capitalize()}Ghosts (branching <= {branch_factor})",
     )
     STYLE.kv("Targets", f"{num_food} pellets (+10){pipe}{num_caps} capsules (scared ghost +200)")
     STYLE.kv(
         "Protocol",
-        f"{num_episodes} episodes{pipe}seeds {base_seed}..{base_seed + num_episodes - 1}{pipe}GUI {'on' if use_gui else 'off'}",
+        f"{num_episodes} eps{pipe}seeds {base_seed}..{base_seed + num_episodes - 1}{pipe}max_steps={max_steps}{pipe}GUI {'on' if use_gui else 'off'}",
     )
     print(STYLE.rule())
 
@@ -537,9 +616,16 @@ def _empty_metrics() -> dict:
         "reward_mean": 0.0,
         "reward_se": 0.0,
         "steps_mean": 0.0,
+        "revisit_mean": 0.0,
         "dt_mean": 0.0,
         "violations": 0,
     }
+
+
+def _make_ghosts(num_ghosts: int, ghost_type: str):
+    if ghost_type.lower() == "directional":
+        return [ghostAgents.DirectionalGhost(i + 1) for i in range(num_ghosts)]
+    return [ghostAgents.RandomGhost(i + 1) for i in range(num_ghosts)]
 
 
 def run_benchmark(
@@ -548,6 +634,8 @@ def run_benchmark(
     layout_name: str,
     num_episodes: int = EVAL_EPISODES,
     base_seed: int = 1000,
+    ghost_type: str = "random",
+    max_steps: int = 3000,
     use_gui: bool = False,
     zoom: float = 1.0,
     frame_time: float = 0.04,
@@ -556,7 +644,7 @@ def run_benchmark(
     if lay is None:
         raise ValueError(f"File '{ENGINE_DIR / 'layouts' / (layout_name + '.lay')}' tidak ditemukan.")
 
-    logger = TelemetryLogger(agent_name, layout_name)
+    logger = TelemetryLogger(agent_name, layout_name, ghost_type=ghost_type)
     rules = berkeley_pacman.ClassicGameRules(timeout=30)
 
     all_search_depths = []
@@ -564,8 +652,10 @@ def run_benchmark(
     total_search_timeouts = 0
     rewards_so_far = []
     steps_so_far = []
+    revisits_so_far = []
     dt_means_so_far = []
     wins_so_far = 0
+    stalls_so_far = 0
     violations_so_far = 0
 
     # Warm-up BFS distance cache once before starting episode timer loop
@@ -580,6 +670,7 @@ def run_benchmark(
         bar.update(0, _empty_metrics())
     t_start_bench = time.perf_counter()
 
+    # Single clean instantiation per episode inside loop (fixes D9)
     for ep in range(num_episodes):
         gc.collect()
         seed = base_seed + ep
@@ -594,10 +685,11 @@ def run_benchmark(
             display = textDisplay.NullGraphics()
 
         raw_agent = agent_factory()
-        pac_agent = TimedAgentWrapper(raw_agent)
-        ghosts = [ghostAgents.RandomGhost(i + 1) for i in range(lay.getNumGhosts())]
+        pac_agent = TimedAgentWrapper(raw_agent, max_steps=max_steps)
+        ghosts = _make_ghosts(lay.getNumGhosts(), ghost_type)
 
         game = rules.newGame(lay, pac_agent, ghosts, display, quiet=not use_gui, catchExceptions=False)
+        pac_agent.game = game
         game.run()
 
         if pac_agent.search_depths:
@@ -607,13 +699,16 @@ def run_benchmark(
 
         steps = len(pac_agent.dt_ms_list)
         score = float(game.state.getScore())
-        win = bool(game.state.isWin())
+        win = bool(game.state.isWin()) and not pac_agent.stalled
         ep_dt_mean = float(np.mean(pac_agent.dt_ms_list)) if pac_agent.dt_ms_list else 0.0
+        traj_metrics = pac_agent.compute_trajectory_metrics(game.state)
 
         wins_so_far += int(win)
+        stalls_so_far += int(pac_agent.stalled)
         violations_so_far += int(pac_agent.violations)
         rewards_so_far.append(score)
         steps_so_far.append(steps)
+        revisits_so_far.append(traj_metrics["revisit_ratio"])
         dt_means_so_far.append(ep_dt_mean)
 
         logger.log_episode(
@@ -625,6 +720,12 @@ def run_benchmark(
             steps=steps,
             dt_ms_list=pac_agent.dt_ms_list,
             violations=pac_agent.violations,
+            revisit_ratio=traj_metrics["revisit_ratio"],
+            unique_ratio=traj_metrics["unique_ratio"],
+            stall_steps=traj_metrics["stall_steps"],
+            steps_per_pellet=traj_metrics["steps_per_pellet"],
+            steps_to_win=steps if win else -1,
+            stalled=pac_agent.stalled,
         )
 
         done_eps = ep + 1
@@ -636,12 +737,11 @@ def run_benchmark(
                 "reward_mean": float(np.mean(r_arr)),
                 "reward_se": float(np.std(r_arr, ddof=1) / np.sqrt(done_eps)) if done_eps > 1 else 0.0,
                 "steps_mean": float(np.mean(steps_so_far)),
+                "revisit_mean": float(np.mean(revisits_so_far)),
                 "dt_mean": float(np.mean(dt_means_so_far)),
                 "violations": violations_so_far,
             },
         )
-        
-        raw_agent = agent_factory()
 
     total_elapsed = time.perf_counter() - t_start_bench
     csv_path = logger.export_csv()
@@ -653,7 +753,7 @@ def run_benchmark(
     pipe = STYLE.sep()
     viol_color = "red" if summary["total_violations"] > 0 else "green"
 
-    STYLE.heading(f"Summary{pipe}{agent_name} on {layout_name}")
+    STYLE.heading(f"Summary{pipe}{agent_name} on {layout_name} ({ghost_type.capitalize()}Ghost)")
     STYLE.kv(
         "Reward",
         f"{summary['reward_mean']:.2f} {STYLE.pm} {summary['reward_se']:.2f}"
@@ -662,17 +762,31 @@ def run_benchmark(
     )
     STYLE.kv(
         "Outcomes",
-        STYLE.paint(f"win {summary['win_rate_pct']:.1f}% ({wins_so_far}/{num_episodes})", "green")
+        STYLE.paint(
+            f"win {summary['win_rate_pct']:.1f}% (95% CI [{summary['win_ci95_low']:.1f}%, {summary['win_ci95_high']:.1f}%])",
+            "green",
+        )
         + pipe
-        + f"loss {summary['death_rate_pct']:.1f}% ({num_episodes - wins_so_far}/{num_episodes})",
+        + f"loss {summary['death_rate_pct']:.1f}% ({num_episodes - wins_so_far}/{num_episodes})"
+        + pipe
+        + f"stalled {stalls_so_far}/{num_episodes}",
     )
     STYLE.kv(
         "Trajectory",
-        f"{summary['steps_mean']:.1f} steps/ep{pipe}{total_decisions:,} decisions",
+        f"{summary['steps_mean']:.1f} steps/ep"
+        f"{pipe}steps/win {summary['steps_to_win_mean']:.1f}"
+        f"{pipe}steps/pellet {summary['steps_per_pellet_mean']:.2f}",
+    )
+    STYLE.kv(
+        "Oscillation",
+        f"revisit(A-B-A) {summary['revisit_ratio_mean']*100:.2f}%"
+        f"{pipe}unique cells {summary['unique_ratio_mean']*100:.1f}%"
+        f"{pipe}max stall streak {summary['stall_steps_mean']:.1f} steps",
     )
     STYLE.kv(
         "Latency",
-        f"mean {summary['dt_mean_ms']:.3f} ms{pipe}p95 {summary['dt_p95_ms']:.3f} ms{pipe}max {summary['dt_max_ms']:.3f} ms",
+        f"mean {summary['dt_mean_ms']:.3f} ms{pipe}p50 {summary['dt_p50_ms']:.3f} ms"
+        f"{pipe}p95 {summary['dt_p95_ms']:.3f} ms{pipe}p99 {summary['dt_p99_ms']:.3f} ms{pipe}max {summary['dt_max_ms']:.3f} ms",
     )
     STYLE.kv(
         f"{TIME_BUDGET_MS:.0f}ms Compliance",
@@ -694,7 +808,7 @@ def run_benchmark(
         STYLE.kv("Depth Distribution", depth_str)
 
     STYLE.kv("Wall-Clock", _format_duration(total_elapsed))
-    STYLE.kv("Telemetry CSV", str(csv_path))
+    STYLE.kv("Raw & Summary CSV", f"{csv_path}  |  results/summary/{csv_path.name}")
     print(STYLE.rule())
 
     summary["total_decisions"] = total_decisions
@@ -704,7 +818,6 @@ def run_benchmark(
 
 
 def print_final_comparison_table(all_results: list):
-    """Prints a consolidated comparison table at the end of the execution session."""
     if not all_results:
         return
     columns = (
@@ -712,29 +825,34 @@ def print_final_comparison_table(all_results: list):
         ("Agent ID", 32, "<"),
         ("Eps", 4, ">"),
         (f"Mean Reward {STYLE.pm} SE", 18, ">"),
-        ("Win %", 7, ">"),
-        ("Mean DT", 10, ">"),
-        ("Max DT", 10, ">"),
-        ("Viol", 6, ">"),
+        ("Win % (95% CI)", 18, ">"),
+        ("Revisit", 7, ">"),
+        ("Steps/W", 7, ">"),
+        ("P95 DT", 8, ">"),
+        ("Viol", 5, ">"),
     )
     sep = STYLE.sep()
     table_width = 2 + sum(w for _, w, _ in columns) + 3 * (len(columns) - 1)
 
-    STYLE.title("FINAL SESSION SUMMARY", "Consolidated Experimental Results", table_width)
+    STYLE.title("FINAL SESSION SUMMARY", "Consolidated Experimental Results (Phase P0)", table_width)
     print("  " + sep.join(STYLE.paint(_cell(name, w, a), "bold") for name, w, a in columns))
     print(STYLE.rule(table_width, heavy=False))
     for res in all_results:
         reward = f"{res['reward_mean']:.2f} {STYLE.pm} {res['reward_se']:.2f}"
+        win_ci = f"{res['win_rate_pct']:.1f}% [{res['win_ci95_low']:.0f},{res['win_ci95_high']:.0f}]"
+        rev_str = f"{res['revisit_ratio_mean']*100:.1f}%"
+        stw_str = f"{res['steps_to_win_mean']:.0f}" if res["steps_to_win_mean"] > 0 else "—"
         viol = res["total_violations"]
         cells = [
             _cell(res["layout"], columns[0][1], columns[0][2]),
             _cell(res["agent"], columns[1][1], columns[1][2]),
             _cell(str(res["episodes"]), columns[2][1], columns[2][2]),
             _cell(reward, columns[3][1], columns[3][2]),
-            STYLE.paint(_cell(f"{res['win_rate_pct']:.1f}%", columns[4][1], columns[4][2]), "green"),
-            _cell(f"{res['dt_mean_ms']:.2f}ms", columns[5][1], columns[5][2]),
-            _cell(f"{res['dt_max_ms']:.2f}ms", columns[6][1], columns[6][2]),
-            STYLE.paint(_cell(str(viol), columns[7][1], columns[7][2]), "red" if viol > 0 else "green"),
+            STYLE.paint(_cell(win_ci, columns[4][1], columns[4][2]), "green"),
+            _cell(rev_str, columns[5][1], columns[5][2]),
+            _cell(stw_str, columns[6][1], columns[6][2]),
+            _cell(f"{res['dt_p95_ms']:.2f}ms", columns[7][1], columns[7][2]),
+            STYLE.paint(_cell(str(viol), columns[8][1], columns[8][2]), "red" if viol > 0 else "green"),
         ]
         print("  " + sep.join(cells))
     print(STYLE.rule(table_width))
@@ -756,17 +874,30 @@ def main():
         nargs="+",
         default=["E1", "E2", "E3", "E4"],
         choices=list(catalog.keys()),
-        help="Pilih satu atau beberapa kode agen (contoh: --agents B1 B2 B3 B4 atau --agents E4)",
+        help="Pilih satu atau beberapa kode agen (contoh: --agents B3 B4 E1 E4 E5)",
     )
     parser.add_argument(
         "--layouts",
         nargs="+",
         default=["smallClassic", "mediumClassic", "originalClassic"],
-        choices=["smallClassic", "mediumClassic", "originalClassic"],
-        help="Pilih satu atau beberapa layout (contoh: --layouts originalClassic)",
+        choices=AVAILABLE_LAYOUTS,
+        help="Pilih satu atau beberapa layout Berkeley Pac-Man",
     )
     parser.add_argument("--episodes", type=int, default=250, help="Jumlah episode (default: 250)")
     parser.add_argument("--base-seed", type=int, default=1000, help="Base random seed (default: 1000)")
+    parser.add_argument(
+        "--ghost",
+        type=str,
+        default="random",
+        choices=["random", "directional"],
+        help="Kebijakan agen hantu CS188: random (RandomGhost) atau directional (DirectionalGhost)",
+    )
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=3000,
+        help="Batas langkah maksimum per episode sebelum dianggap macet/stalled (default: 3000)",
+    )
     parser.add_argument("--gui", action="store_true", help="Tampilkan visualisasi GUI Pac-Man")
     args = parser.parse_args()
 
@@ -788,7 +919,7 @@ def main():
     run_idx = 0
 
     for layout_name in args.layouts:
-        zoom = 0.85 if layout_name == "originalClassic" else 1.0
+        zoom = 0.85 if layout_name in ("originalClassic", "contestClassic") else 1.0
         frame_time = 0.02 if layout_name == "originalClassic" else 0.04
         for agent_key in args.agents:
             run_idx += 1
@@ -801,6 +932,8 @@ def main():
                 layout_name,
                 args.episodes,
                 args.base_seed,
+                args.ghost,
+                args.max_steps,
                 args.gui,
             )
             summary = run_benchmark(
@@ -809,6 +942,8 @@ def main():
                 layout_name,
                 num_episodes=args.episodes,
                 base_seed=args.base_seed,
+                ghost_type=args.ghost,
+                max_steps=args.max_steps,
                 use_gui=args.gui,
                 zoom=zoom,
                 frame_time=frame_time,
