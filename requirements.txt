@@ -1,0 +1,9 @@
+# Core Scientific & Numerical Computing (Required)
+numpy>=1.26.0
+scipy>=1.11.0
+
+# System & Process Affinity Management for Edge Deployment (E5 Multi-Core)
+psutil>=5.9.0
+
+# Optional: Open-Source Semantic Router Baseline (B5 & L1)
+# Install manually when running Laya comparisons: pip install laya
