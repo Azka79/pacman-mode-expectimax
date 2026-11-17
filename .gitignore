@@ -40,3 +40,4 @@ results/**/archive_*/
 # --- Sampah sementara --------------------------------------------------------
 _tmp_*
 *.tmp
+.vscode/
