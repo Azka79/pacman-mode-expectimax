@@ -3,6 +3,7 @@
 from collections import deque
 from pathlib import Path
 import sys
+
 import numpy as np
 
 ENGINE_DIR = Path(__file__).resolve().parent.parent / "berkeley_engine"

@@ -68,10 +68,19 @@ def wilson_ci_95(wins: int, n: int) -> tuple[float, float]:
 class TelemetryLogger:
     """Logs episode-level raw trajectories to results/raw/ and aggregated summaries to results/summary/."""
 
-    def __init__(self, agent_name: str, layout_name: str, ghost_type: str = "random"):
+    def __init__(
+        self,
+        agent_name: str,
+        layout_name: str,
+        ghost_type: str = "random",
+        budget_mode: str = "time",
+        tick_ms: float = 0.0,
+    ):
         self.agent_name = agent_name
         self.layout_name = layout_name
         self.ghost_type = ghost_type.lower()
+        self.budget_mode = budget_mode
+        self.tick_ms = float(tick_ms)
         self.git_hash = get_git_provenance()
         self.records: list[dict] = []
 
@@ -94,7 +103,16 @@ class TelemetryLogger:
         steps_per_pellet: float = 0.0,
         steps_to_win: int = -1,
         stalled: bool = False,
+        tick_stats: dict | None = None,
+        tt_hit_rate: float = 0.0,
     ) -> None:
+        """Records one episode.
+
+        `tick_stats` is the `edge.pacer.TickPacer.stats()` payload for the episode
+        (Plan P5 telemetry: tick overrun, tick duration, decision latency). When
+        pacing is off it is None/`{"enabled": False}` and every tick column is 0.
+        """
+        tick = tick_stats or {}
         if dt_ms_list:
             arr = np.asarray(dt_ms_list, dtype=np.float64)
             dt_mean = float(np.mean(arr))
@@ -131,6 +149,20 @@ class TelemetryLogger:
                 "dt_p99_ms": round(dt_p99, 4),
                 "dt_max_ms": round(dt_max, 4),
                 "violations": int(violations),
+                "budget_mode": self.budget_mode,
+                "tick_ms": round(self.tick_ms, 3),
+                "ticks": int(tick.get("ticks", 0)),
+                "tick_overruns": int(tick.get("overruns", 0)),
+                "tick_overrun_pct": round(float(tick.get("overrun_pct", 0.0)), 4),
+                "tick_lateness_p95_ms": round(float(tick.get("lateness_p95_ms", 0.0)), 4),
+                "tick_lateness_max_ms": round(float(tick.get("lateness_max_ms", 0.0)), 4),
+                "tick_duration_p95_ms": round(float(tick.get("tick_duration_p95_ms", 0.0)), 4),
+                "tick_duration_max_ms": round(float(tick.get("tick_duration_max_ms", 0.0)), 4),
+                "decision_latency_mean_ms": round(float(tick.get("decision_mean_ms", 0.0)), 4),
+                "decision_latency_p95_ms": round(float(tick.get("decision_p95_ms", 0.0)), 4),
+                "decision_latency_max_ms": round(float(tick.get("decision_max_ms", 0.0)), 4),
+                "decision_misses": int(tick.get("decision_misses", 0)),
+                "tt_hit_rate": round(float(tt_hit_rate), 4),
                 "cpu_temp": cpu_temp,
                 "throttled": throttled,
             }
@@ -186,6 +218,17 @@ class TelemetryLogger:
         dt_max = np.asarray([r["dt_max_ms"] for r in self.records], dtype=np.float64)
         viols = np.asarray([r["violations"] for r in self.records], dtype=np.int32)
 
+        ticks = np.asarray([r["ticks"] for r in self.records], dtype=np.int64)
+        tick_overruns = np.asarray([r["tick_overruns"] for r in self.records], dtype=np.int64)
+        tick_dur_p95 = np.asarray([r["tick_duration_p95_ms"] for r in self.records], dtype=np.float64)
+        tick_late_p95 = np.asarray([r["tick_lateness_p95_ms"] for r in self.records], dtype=np.float64)
+        decision_p95 = np.asarray([r["decision_latency_p95_ms"] for r in self.records], dtype=np.float64)
+        decision_misses = np.asarray([r["decision_misses"] for r in self.records], dtype=np.int64)
+        tt_hits = np.asarray([r["tt_hit_rate"] for r in self.records], dtype=np.float64)
+        ticks_total = int(np.sum(ticks))
+        overruns_total = int(np.sum(tick_overruns))
+        decision_miss_total = int(np.sum(decision_misses))
+
         win_count = int(np.sum(wins))
         ci_low, ci_high = wilson_ci_95(win_count, n)
         cpu_temp, throttled = get_rpi_hardware_telemetry()
@@ -217,6 +260,16 @@ class TelemetryLogger:
             "dt_p99_ms": round(float(np.percentile(dt_p99, 99)), 3),
             "dt_max_ms": round(float(np.max(dt_max)), 3),
             "total_violations": int(np.sum(viols)),
+            "budget_mode": self.budget_mode,
+            "tick_ms": round(self.tick_ms, 3),
+            "ticks_total": ticks_total,
+            "tick_overruns_total": overruns_total,
+            "tick_overrun_pct": round((overruns_total / ticks_total) * 100.0, 4) if ticks_total else 0.0,
+            "tick_lateness_p95_ms": round(float(np.percentile(tick_late_p95, 95)), 3),
+            "tick_duration_p95_ms": round(float(np.percentile(tick_dur_p95, 95)), 3),
+            "decision_latency_p95_ms": round(float(np.percentile(decision_p95, 95)), 3),
+            "decision_misses_total": decision_miss_total,
+            "tt_hit_rate_mean": round(float(np.mean(tt_hits)), 4),
             "cpu_temp": cpu_temp,
             "throttled": throttled,
         }

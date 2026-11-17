@@ -46,20 +46,42 @@ class ModeFSMv2:
         "current_mode",
         "dwell_steps",
         "weights",
+        "targets",
     )
 
-    def __init__(self, beta: float = 0.30, min_dwell: int = 3, use_hysteresis: bool = True):
+    def __init__(
+        self,
+        beta: float = 0.30,
+        min_dwell: int = 3,
+        use_hysteresis: bool = True,
+        targets: dict = None,
+    ):
+        """`targets` optionally replaces MODE_TARGET_WEIGHTS (Phase P8 tuned weights).
+
+        It must map every `TacticalMode` value to a 10-element weight vector. The FSM
+        still only *smooths* `w_t` toward a mode target — P8 changes which targets are
+        used, never the modulation rule (no per-action bonuses).
+        """
         self.beta = float(beta) if use_hysteresis else 1.0
         self.min_dwell = int(min_dwell) if use_hysteresis else 1
         self.use_hysteresis = bool(use_hysteresis)
+        self.targets = dict(targets) if targets is not None else MODE_TARGET_WEIGHTS
+        missing = [int(m) for m in TacticalMode if int(m) not in self.targets]
+        if targets is not None and missing:
+            raise ValueError(f"targets missing modes {missing}")
         self.current_mode = TacticalMode.EAT_PELLETS
         self.dwell_steps = 0
-        self.weights = MODE_TARGET_WEIGHTS[int(TacticalMode.EAT_PELLETS)].copy()
+        self.weights = self._initial_weights()
+
+    def _initial_weights(self) -> np.ndarray:
+        return np.asarray(
+            self.targets[int(TacticalMode.EAT_PELLETS)], dtype=np.float64
+        ).copy()
 
     def reset(self) -> None:
         self.current_mode = TacticalMode.EAT_PELLETS
         self.dwell_steps = 0
-        self.weights = MODE_TARGET_WEIGHTS[int(TacticalMode.EAT_PELLETS)].copy()
+        self.weights = self._initial_weights()
 
     def _extract_tactical_distances(self, flat_state: FlatState) -> tuple[float, float, int, float]:
         lay = flat_state.layout
@@ -172,6 +194,6 @@ class ModeFSMv2:
             self.current_mode = next_mode
             self.dwell_steps = 0
 
-        target_w = MODE_TARGET_WEIGHTS[int(self.current_mode)]
+        target_w = self.targets[int(self.current_mode)]
         self.weights = (1.0 - self.beta) * self.weights + self.beta * target_w
         return self.current_mode, self.weights

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "phase": "p8",
+  "weights": {
+    "w_f": 1.5,
+    "w_n": 4.0,
+    "w_c": 2.0,
+    "w_cap": 20.0,
+    "ghost_k": 1297.0,
+    "ghost_tau": 0.85,
+    "w_s": 90.0,
+    "w_t": 160.0,
+    "w_v": 0.0,
+    "cap_radius": 8.0
+  },
+  "vector": [
+    1.5,
+    4.0,
+    2.0,
+    20.0,
+    1297.0,
+    0.85,
+    90.0,
+    160.0,
+    0.0,
+    8.0
+  ],
+  "train_seeds": [
+    0,
+    199
+  ],
+  "objective": "winrate - alpha*(latency/budget) - beta*revisit_ratio",
+  "metrics": {},
+  "timestamp": "2026-11-16T06:49:03",
+  "note": "identity record (weights == DEFAULT_WEIGHTS); NOT yet tuned. Replace by running experiments/tune_cmaes.py."
+}

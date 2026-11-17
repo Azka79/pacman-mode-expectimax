@@ -14,6 +14,7 @@ Examples:
 import gc
 import os
 import sys
+import json
 import time
 import random
 import shutil
@@ -27,17 +28,20 @@ ENGINE_DIR = Path(__file__).resolve().parent.parent / "berkeley_engine"
 sys.path.insert(0, str(ENGINE_DIR))
 
 from agents.async_topology_expectimax import AsyncTopologyExpectimaxAgent
+from agents.async_pondering_expectimax import E7AsyncPonderingExpectimaxAgent
 import layout as berkeley_layout
 import pacman as berkeley_pacman
 import ghostAgents
 import textDisplay
 from config import TIME_BUDGET_MS, EVAL_EPISODES
 from experiments.telemetry import TelemetryLogger, get_git_provenance, get_rpi_hardware_telemetry
+from edge.pacer import TickPacer, DEFAULT_DECISION_DEADLINE_MS
 from evaluator.maze_distance import get_maze_distance_cache
 from evaluator.manual_evaluator import ManualHeuristicEvaluator
 from agents.baselines import RandomAgent, GreedyAgent, ReflexAgent, BehaviorTreeAgent
 from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
 from agents.adaptive_expectimax import E3AdaptiveExpectimaxAgent, E4FastBoundedExpectimaxAgent
+from agents.sync_topology_expectimax import E6SyncTopologyExpectimaxAgent
 
 AVAILABLE_LAYOUTS = [
     "smallClassic",
@@ -49,6 +53,69 @@ AVAILABLE_LAYOUTS = [
     "minimaxClassic",
     "contestClassic",
 ]
+
+# Agents whose decision loop is asynchronous: Core 0 waits for workers through a
+# wall-clock poll window, so they cannot honour `--budget-mode nodes` until the P6
+# barrier protocol (edge/shm_v2.py + edge/tt_shm.py) exists. Keep that honest instead
+# of silently producing a non-deterministic "deterministic" run.
+# E7 uses hash-gated TT probe + reflex fallback, so it CAN run deterministically
+# in `nodes` mode (worker barrier protocol implemented in P6).
+ASYNC_AGENT_CODES = ("E5",)  # E7 now supports --budget-mode nodes
+
+BUDGET_MODES = ("time", "nodes")
+
+
+def validate_budget_mode(agents, budget_mode: str) -> None:
+    """Raises when the requested budget mode cannot be honoured by the selected agents."""
+    if budget_mode not in BUDGET_MODES:
+        raise ValueError(f"--budget-mode harus salah satu dari {BUDGET_MODES}, bukan {budget_mode!r}")
+    if budget_mode == "nodes":
+        offenders = [a for a in agents if a in ASYNC_AGENT_CODES]
+        if offenders:
+            raise ValueError(
+                f"--budget-mode nodes belum didukung agen asinkron {offenders}: Core 0 masih "
+                "menunggu worker lewat wall-clock poll window (lihat agents/async_topology_expectimax.py), "
+                "jadi jejak tidak akan deterministik. Barrier per tick baru masuk di P6 "
+                "(edge/shm_v2.py + edge/tt_shm.py). Gunakan --budget-mode time untuk agen ini, "
+                "atau agen sinkron (E6) untuk uji determinisme."
+            )
+
+
+def pacer_enabled_for(budget_mode: str, tick_ms: float) -> bool:
+    """Pacing is a wall-clock protocol: active only in `time` mode with `tick_ms > 0`."""
+    return budget_mode == "time" and float(tick_ms) > 0.0
+
+
+#: Which agents actually implement each ablation flag.
+#:
+#: P9 lesson: `--ablate` used to accept every advertised flag for every agent, so
+#: `--ablate no_tt` on the async agent produced a run that *looked* like an ablation
+#: but changed nothing. That silently makes a paper row meaningless, so the runner
+#: now refuses a flag that none of the selected agents honour.
+ABLATION_SUPPORT: dict[str, frozenset[str]] = {
+    "no_hysteresis": frozenset({"E5", "E6", "E7"}),
+    "no_guard": frozenset({"E5", "E6", "E7"}),
+    "no_pocket": frozenset({"E5", "E6", "E7"}),
+    "no_horizon": frozenset({"E6", "E7"}),
+    "no_tt": frozenset({"E7"}),
+    "no_pondering": frozenset({"E7"}),
+    "no_inference": frozenset({"E6", "E7"}),
+    "no_tuning": frozenset({"E6", "E7"}),
+}
+
+
+def validate_ablation_support(agents, ablate) -> None:
+    """Rejects an ablation flag that no selected agent implements (silent no-op)."""
+    for flag in ablate or ():
+        supporters = ABLATION_SUPPORT.get(flag)
+        if supporters is None:
+            raise ValueError(f"--ablate {flag!r} tidak dikenal. Pilihan: {sorted(ABLATION_SUPPORT)}")
+        if not any(a in supporters for a in agents):
+            raise ValueError(
+                f"--ablate {flag!r} tidak diimplementasikan oleh agen {list(agents)}; "
+                f"flag ini hanya berlaku untuk {sorted(supporters)}. Menjalankannya akan "
+                "menghasilkan baris ablasi yang tidak berbeda dari baseline (silent no-op)."
+            )
 
 
 class Style:
@@ -218,9 +285,11 @@ class TimedAgentWrapper:
     __slots__ = (
         "agent",
         "max_steps",
+        "pacer",
         "game",
         "stalled",
         "dt_ms_list",
+        "actions",
         "violations",
         "search_depths",
         "search_nodes",
@@ -233,12 +302,14 @@ class TimedAgentWrapper:
         "stall_window_steps",
     )
 
-    def __init__(self, agent, max_steps: int = 3000):
+    def __init__(self, agent, max_steps: int = 3000, pacer: TickPacer | None = None):
         self.agent = agent
         self.max_steps = max(1, int(max_steps))
+        self.pacer = pacer
         self.game = None
         self.stalled = False
         self.dt_ms_list = []
+        self.actions = []
         self.violations = 0
         self.search_depths = []
         self.search_nodes = []
@@ -253,6 +324,7 @@ class TimedAgentWrapper:
     def registerInitialState(self, state):
         self.stalled = False
         self.dt_ms_list.clear()
+        self.actions.clear()
         self.violations = 0
         self.search_depths.clear()
         self.search_nodes.clear()
@@ -263,6 +335,8 @@ class TimedAgentWrapper:
         self.current_no_food_streak = 0
         self.max_no_food_streak = 0
         self.stall_window_steps = 0
+        if self.pacer is not None:
+            self.pacer.reset()
 
         get_maze_distance_cache(state)
         if hasattr(self.agent, "registerInitialState"):
@@ -291,6 +365,11 @@ class TimedAgentWrapper:
                 self.game.gameOver = True
             return "Stop"
 
+        # P5: block until the next real-time tick boundary, then measure the decision
+        # latency separately (the wait is *not* part of Core-0 decision latency).
+        if self.pacer is not None:
+            self.pacer.wait_for_tick()
+
         berkeley_pacman.GameState.explored.clear()
         gc_was_enabled = gc.isenabled()
         gc.disable()
@@ -301,12 +380,16 @@ class TimedAgentWrapper:
             else:
                 action = self.agent.getAction(state)
         finally:
-            dt_ms = (time.perf_counter() - t0) * 1000.0
+            t1 = time.perf_counter()
+            dt_ms = (t1 - t0) * 1000.0
             berkeley_pacman.GameState.explored.clear()
             if gc_was_enabled:
                 gc.enable()
+        if self.pacer is not None:
+            self.pacer.record_decision(t0, t1)
 
         self.dt_ms_list.append(dt_ms)
+        self.actions.append(action)
         if hasattr(self.agent, "last_completed_depth"):
             self.search_depths.append(self.agent.last_completed_depth)
             self.search_nodes.append(self.agent.nodes_expanded)
@@ -318,6 +401,22 @@ class TimedAgentWrapper:
     def final(self, state):
         if hasattr(self.agent, "final"):
             self.agent.final(state)
+
+    def tick_stats(self) -> dict:
+        """P5 tick telemetry for the episode (empty when pacing is off)."""
+        return self.pacer.stats() if self.pacer is not None else {"enabled": False}
+
+    def trace(self, seed: int, win: bool, score: float) -> dict:
+        """Deterministic decision trace used by the `--budget-mode nodes` gate."""
+        return {
+            "seed": int(seed),
+            "win": bool(win),
+            "score": int(score),
+            "steps": len(self.actions),
+            "actions": list(self.actions),
+            "depths": list(self.search_depths),
+            "nodes": list(self.search_nodes),
+        }
 
     def compute_trajectory_metrics(self, final_state) -> dict:
         steps = len(self.positions)
@@ -348,10 +447,26 @@ class TimedAgentWrapper:
         }
 
 
-def get_agent_catalog(ablate: tuple[str, ...] = ()) -> dict:
-    """Returns centralized registry of all baseline and proposed agents."""
+def get_agent_catalog(
+    ablate: tuple[str, ...] = (),
+    budget_mode: str = "time",
+    weights_path=None,
+) -> dict:
+    """Returns centralized registry of all baseline and proposed agents.
+
+    `budget_mode` is forwarded to the agents that own an iterative-deepening budget
+    (P5): `"time"` (real-time deadline, edge results) or `"nodes"` (node budget only,
+    deterministic traces for algorithmic ablations).
+
+    `weights_path` (P8) is forwarded to E6/E7, which load a CMA-ES tuned weight
+    vector from it (default `config/tuned_weights.json`).
+    """
     ablate_tuple = tuple(ablate) if ablate else ()
     ablate_suffix = f"_ablate_{'_'.join(ablate_tuple)}" if ablate_tuple else ""
+    # P8 provenance: a run that actually consumes a tuned vector must not write to the
+    # same `results/{raw,summary}/<agent>_<layout>.csv` as the shipped identity baseline,
+    # otherwise the gate comparison would silently compare a run against itself.
+    weights_suffix = "_tuned" if (weights_path and "no_tuning" not in ablate_tuple) else ""
 
     catalog = {
         "B1": {
@@ -448,6 +563,33 @@ def get_agent_catalog(ablate: tuple[str, ...] = ()) -> dict:
             "budget": "Non-Blocking Tactical Loop on Core 0",
             "factory": lambda: AsyncTopologyExpectimaxAgent(num_workers=3, ablate=ablate_tuple),
         },
+        "E6": {
+            "id": f"E6_SyncTopology_Bounded_Expectimax{ablate_suffix}{weights_suffix}",
+            "category": "Main Contribution",
+            "role": "Proposed Sync Architecture (P4) — Numba Value-Aware Interaction-Horizon Expectimax",
+            "fsm": f"ModeFSMv2 (Hysteresis + Smooth Weights) + Guard {list(ablate_tuple) if ablate_tuple else '[Full]'}",
+            "evaluator": "UnifiedEvaluator + O(1) Multi-Source BFS FoodField",
+            "search": "Numba @njit Iterative Deepening (d <= 16) + Value-Aware Horizon (d > 2r and K*exp(-(d-2r)/tau) < eps)",
+            "budget": f"22.0 ms / 8,500 nodes strict full-depth commit (budget-mode={budget_mode})",
+            "factory": lambda: E6SyncTopologyExpectimaxAgent(
+                ablate=ablate_tuple, budget_mode=budget_mode, weights_path=weights_path
+            ),
+        },
+        "E7": {
+            "id": f"E7_AsyncPondering_Expectimax{ablate_suffix}{weights_suffix}",
+            "category": "Main Edge Contribution",
+            "role": "Proposed Async Architecture (P6) — TT-Gated Reflex + Worker Pondering + Lock-Free TT",
+            "fsm": f"ModeFSMv2 (Hysteresis + Smooth Weights) + Guard {list(ablate_tuple) if ablate_tuple else '[Full]'}",
+            "evaluator": "UnifiedEvaluator + O(1) Multi-Source BFS FoodField",
+            "search": "Core-0 Reflex (depth-1) + TT Probe (exact Zobrist hash) + Lazy-SMP Workers Pondering (iterative deepening, horizon pruning)",
+            "budget": f"Reflex O(1) + TT probe O(1) + async workers (budget-mode={budget_mode})",
+            "factory": lambda: E7AsyncPonderingExpectimaxAgent(
+                num_workers=3,
+                ablate=ablate_tuple,
+                budget_mode=budget_mode,
+                weights_path=weights_path,
+            ),
+        },
     }
 
     try:
@@ -520,6 +662,15 @@ def print_session_header(args, catalog: dict):
     if cpu_temp != "N/A":
         STYLE.kv("RPi5 Hardware", f"Temp: {cpu_temp}°C{pipe}Throttled: {throttled}")
     STYLE.kv("Decision Budget", f"{TIME_BUDGET_MS:.1f} ms/move{pipe}Max Steps: {args.max_steps}/ep")
+    if getattr(args, "tick_ms", 0.0) and args.tick_ms > 0:
+        pacing = "on" if pacer_enabled_for(args.budget_mode, args.tick_ms) else "off (deterministic mode)"
+        STYLE.kv(
+            "Tick Protocol",
+            f"{args.tick_ms:.1f} ms period{pipe}budget-mode {args.budget_mode}"
+            f"{pipe}pacing {pacing}{pipe}T_d {args.decision_deadline_ms:.1f} ms",
+        )
+    else:
+        STYLE.kv("Tick Protocol", f"off{pipe}budget-mode {args.budget_mode}")
     STYLE.kv("Ghost Policy", f"{args.ghost.capitalize()}Ghost{pipe}Ablate: {args.ablate or 'None'}")
     STYLE.kv("Agents", selected)
     STYLE.kv("Layouts", ", ".join(args.layouts))
@@ -533,7 +684,7 @@ def print_session_header(args, catalog: dict):
 
 def print_agent_catalog_table(catalog: dict):
     widths = (4, 32, 22)
-    order = ["B1", "B2", "B3", "B4", "B5", "E1", "E2", "E3", "E4", "E5", "L1"]
+    order = ["B1", "B2", "B3", "B4", "B5", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "L1"]
     rows = [(k, catalog[k]) for k in order if k in catalog]
     mech_width = max([len("Search / Decision Mechanism")] + [len(m["search"]) for _, m in rows])
     table_width = 2 + sum(widths) + 3 * len(widths) + mech_width
@@ -642,12 +793,34 @@ def run_benchmark(
     use_gui: bool = False,
     zoom: float = 1.0,
     frame_time: float = 0.04,
+    tick_ms: float = 0.0,
+    budget_mode: str = "time",
+    decision_deadline_ms: float = DEFAULT_DECISION_DEADLINE_MS,
+    trace_out: Path | str | None = None,
+    trace_collector: list | None = None,
 ) -> dict:
+    """Runs `num_episodes` seeded games and returns the aggregate summary dict.
+
+    P5 additions: `tick_ms > 0` enables `edge.pacer.TickPacer` on every `getAction`
+    (time mode only), `budget_mode="nodes"` switches the agent to a node-budget-only
+    search so traces are reproducible, and `trace_out`/`trace_collector` capture the
+    per-episode decision trace used by the determinism gate.
+    """
     lay = load_berkeley_layout(layout_name)
     if lay is None:
         raise ValueError(f"File '{ENGINE_DIR / 'layouts' / (layout_name + '.lay')}' tidak ditemukan.")
 
-    logger = TelemetryLogger(agent_name, layout_name, ghost_type=ghost_type)
+    pacer = None
+    if tick_ms > 0:
+        pacer = TickPacer(
+            period_ms=tick_ms,
+            decision_deadline_ms=decision_deadline_ms,
+            enabled=pacer_enabled_for(budget_mode, tick_ms),
+        )
+
+    logger = TelemetryLogger(
+        agent_name, layout_name, ghost_type=ghost_type, budget_mode=budget_mode, tick_ms=tick_ms
+    )
     rules = berkeley_pacman.ClassicGameRules(timeout=30)
 
     all_search_depths = []
@@ -660,6 +833,8 @@ def run_benchmark(
     wins_so_far = 0
     stalls_so_far = 0
     violations_so_far = 0
+    traces = trace_collector if trace_collector is not None else []
+    keep_traces = trace_collector is not None or trace_out is not None
 
     # Warm-up BFS distance cache AND Numba JIT compilation before starting episode timer loop!
     dummy_game = rules.newGame(
@@ -694,12 +869,14 @@ def run_benchmark(
             display = textDisplay.NullGraphics()
 
         raw_agent = agent_factory()
-        pac_agent = TimedAgentWrapper(raw_agent, max_steps=max_steps)
+        pac_agent = TimedAgentWrapper(raw_agent, max_steps=max_steps, pacer=pacer)
         ghosts = _make_ghosts(lay.getNumGhosts(), ghost_type)
 
         game = rules.newGame(lay, pac_agent, ghosts, display, quiet=not use_gui, catchExceptions=False)
         pac_agent.game = game
         game.run()
+
+        tt_hit = float(getattr(raw_agent, "tt_hit_rate", 0.0))
 
         if pac_agent.search_depths:
             all_search_depths.extend(pac_agent.search_depths)
@@ -735,7 +912,11 @@ def run_benchmark(
             steps_per_pellet=traj_metrics["steps_per_pellet"],
             steps_to_win=steps if win else -1,
             stalled=pac_agent.stalled,
+            tick_stats=pac_agent.tick_stats(),
+            tt_hit_rate=tt_hit,
         )
+        if keep_traces:
+            traces.append(pac_agent.trace(seed, win, score))
 
         done_eps = ep + 1
         r_arr = np.asarray(rewards_so_far, dtype=np.float64)
@@ -805,6 +986,29 @@ def run_benchmark(
         ),
     )
 
+    if summary.get("ticks_total", 0) > 0:
+        overrun_pct = summary["tick_overrun_pct"]
+        STYLE.kv(
+            "Tick Protocol",
+            f"{tick_ms:.1f} ms period{pipe}{summary['ticks_total']:,} ticks"
+            f"{pipe}overruns {summary['tick_overruns_total']:,} ({overrun_pct:.3f}%)"
+            f"{pipe}lateness p95 {summary['tick_lateness_p95_ms']:.2f} ms",
+        )
+        STYLE.kv(
+            "Decision Latency",
+            STYLE.paint(
+                f"p95 {summary['decision_latency_p95_ms']:.2f} ms"
+                f"{pipe}misses {summary['decision_misses_total']:,} "
+                f"(T_d {decision_deadline_ms:.1f} ms)",
+                "red" if summary["decision_misses_total"] > 0 else "green",
+            ),
+        )
+    elif tick_ms > 0:
+        STYLE.kv(
+            "Tick Protocol",
+            f"{tick_ms:.1f} ms period{pipe}pacing off (budget-mode {budget_mode}, deterministic)",
+        )
+
     if all_search_depths:
         total_d = len(all_search_depths)
         depth_counts = {d: all_search_depths.count(d) for d in sorted(set(all_search_depths))}
@@ -823,6 +1027,24 @@ def run_benchmark(
     summary["total_decisions"] = total_decisions
     summary["elapsed_s"] = total_elapsed
     summary["csv_path"] = str(csv_path)
+    summary["budget_mode"] = budget_mode
+    summary["tick_ms"] = tick_ms
+    if trace_out is not None:
+        trace_path = Path(trace_out)
+        trace_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "agent": agent_name,
+            "layout": layout_name,
+            "ghost_type": ghost_type,
+            "budget_mode": budget_mode,
+            "tick_ms": tick_ms,
+            "base_seed": base_seed,
+            "episodes": traces,
+        }
+        with open(trace_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        summary["trace_path"] = str(trace_path)
+        STYLE.kv("Decision Trace", str(trace_path))
     return summary
 
 
@@ -909,13 +1131,53 @@ def main():
         "--ablate",
         nargs="*",
         default=[],
-        choices=["no_hysteresis", "no_guard", "no_pocket", "no_horizon", "no_tt", "no_pondering", "no_inference"],
+        choices=["no_hysteresis", "no_guard", "no_pocket", "no_horizon", "no_tt", "no_pondering", "no_inference", "no_tuning"],
         help="Flag ablasi komponen (contoh: --ablate no_hysteresis atau --ablate no_guard)",
+    )
+    parser.add_argument(
+        "--weights-path",
+        type=str,
+        default=None,
+        help="Path JSON bobot hasil tuning CMA-ES (P8; default config/tuned_weights.json)",
+    )
+    parser.add_argument(
+        "--tick-ms",
+        type=float,
+        default=0.0,
+        help="Periode tick real-time dalam ms untuk edge.pacer (0 = pacing off; 40 = 25 Hz, konsisten TIME_BUDGET_MS)",
+    )
+    parser.add_argument(
+        "--budget-mode",
+        type=str,
+        default="time",
+        choices=BUDGET_MODES,
+        help="time = deadline wall-clock (realistis, non-deterministik); nodes = budget node saja (deterministik, untuk ablasi algoritmik)",
+    )
+    parser.add_argument(
+        "--decision-deadline-ms",
+        type=float,
+        default=DEFAULT_DECISION_DEADLINE_MS,
+        help="Target latensi keputusan Core 0 (T_d) untuk metrik decision-miss (default: 10 ms)",
+    )
+    parser.add_argument(
+        "--trace-out",
+        type=str,
+        default=None,
+        help="Tulis jejak aksi per episode ke JSON (dipakai untuk gate determinisme mode nodes)",
     )
     parser.add_argument("--gui", action="store_true", help="Tampilkan visualisasi GUI Pac-Man")
     args = parser.parse_args()
 
-    catalog = get_agent_catalog(ablate=tuple(args.ablate))
+    if args.tick_ms < 0:
+        raise ValueError(f"--tick-ms tidak boleh negatif (diberikan {args.tick_ms})")
+    validate_budget_mode(args.agents, args.budget_mode)
+    validate_ablation_support(args.agents, args.ablate)
+
+    catalog = get_agent_catalog(
+        ablate=tuple(args.ablate),
+        budget_mode=args.budget_mode,
+        weights_path=args.weights_path,
+    )
 
     if args.list_agents:
         print_agent_catalog_table(catalog)
@@ -967,6 +1229,10 @@ def main():
                 use_gui=args.gui,
                 zoom=zoom,
                 frame_time=frame_time,
+                tick_ms=args.tick_ms,
+                budget_mode=args.budget_mode,
+                decision_deadline_ms=args.decision_deadline_ms,
+                trace_out=args.trace_out,
             )
             all_session_results.append(summary)
 

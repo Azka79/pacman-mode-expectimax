@@ -1,10 +1,34 @@
+# .gitignore — workspace ini bukan repo git (lihat AGENTS.md §5), file ini disiapkan
+# agar repo tetap ramping bila suatu saat di-*track*.
+
+# --- Python bytecode & cache -------------------------------------------------
 __pycache__/
-*.py[cod]
-*$py.class
-*.nbi
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# --- Numba JIT cache (regenerable; bisa puluhan MB) --------------------------
 *.nbc
-.numba_cache/
-.vscode/
-.idea/
+*.nbi
+*.nbh
+
+# --- Log eksperimen ----------------------------------------------------------
+# CATATAN PROVENANCE: `results/logs/p9_*.log` (satu log per arm) dan
+# `results/logs/p9_run_manifest.json` dirujuk oleh results/LEDGER.md § P9.
+# Manifest (.json) tidak terpengaruh aturan ini. Bila log arm ingin ikut
+# di-commit saat repo di-track, tambahkan dengan `git add -f` atau aktifkan
+# pengecualian di bawah.
+results/logs/*.log
+
+# --- Arsip lama (data pra-fase) ---------------------------------------------
+results/**/archive_*/
+
+# --- Sampah sementara --------------------------------------------------------
+_tmp_*
 *.tmp
-results/raw/

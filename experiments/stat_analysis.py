@@ -3,6 +3,8 @@
 import csv
 import math
 import argparse
+import sys
+from datetime import datetime
 from pathlib import Path
 import numpy as np
 from experiments.telemetry import wilson_ci_95
@@ -14,6 +16,21 @@ except ImportError:
 
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
 RAW_DIR = RESULTS_DIR / "raw"
+
+
+def _ensure_utf8_stdout() -> None:
+    """Keeps the report printable on a legacy Windows console.
+
+    The tables use `±`, `Δ` and `—`. A default `cmd`/PowerShell console is cp1252,
+    so printing raised `UnicodeEncodeError` *before* the `.tex` was written, which
+    made `python -m experiments.stat_analysis` unusable on a fresh Windows shell.
+    Reconfiguring with `errors="replace"` preserves the glyphs where the terminal
+    supports them and never aborts the export.
+    """
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # pragma: no cover - non-reconfigurable stream
+        pass
 
 AGENT_ORDER = [
     ("B1_Random", "B1: Random"),
@@ -27,7 +44,29 @@ AGENT_ORDER = [
     ("E3_FSM_Adaptive_Expectimax", "E3: Adaptive FSM-Expectimax"),
     ("E4_FSM_FastBounded_Expectimax", "E4: Fast Topology-Bounded"),
     ("E5_AsyncTopology_MultiCore_Edge", "E5: Async Multi-Core (v0)"),
+    ("E6_SyncTopology_Bounded_Expectimax", "E6: Sync Topology-Bounded (Ours)"),
+    ("E7_AsyncPondering_Expectimax", "E7: Async Pondering + TT (Ours)"),
 ]
+
+#: P9 ablation study: (parent id, parent label, ablated id, ablation label, mechanism).
+#: The generator emits one row per arm that actually has a raw CSV, so the table is
+#: safe to regenerate while the sweep is still in progress.
+E6_ID = "E6_SyncTopology_Bounded_Expectimax"
+E7_ID = "E7_AsyncPondering_Expectimax"
+
+ABLATION_ARMS = [
+    (E6_ID, "E6: full", f"{E6_ID}_ablate_no_horizon", "E6 $-$ horizon pruning", "N1 value-aware freeze"),
+    (E6_ID, "E6: full", f"{E6_ID}_ablate_no_inference", "E6 $-$ ghost inference", "P7 Bayesian chance model"),
+    (E7_ID, "E7: full", f"{E7_ID}_ablate_no_horizon", "E7 $-$ horizon pruning", "N1 value-aware freeze"),
+    (E7_ID, "E7: full", f"{E7_ID}_ablate_no_inference", "E7 $-$ ghost inference", "P7 Bayesian chance model"),
+    (E7_ID, "E7: full", f"{E7_ID}_ablate_no_tt", "E7 $-$ TT probe", "P6 hash-gated transposition table"),
+    (E7_ID, "E7: full", f"{E7_ID}_ablate_no_pondering", "E7 $-$ pondering", "P6 worker pondering"),
+    (E6_ID, "E6: full", f"{E6_ID}_ablate_no_tuning", "E6 $-$ tuned weights", "P8 weight record"),
+    (E7_ID, "E7: full", f"{E7_ID}_ablate_no_tuning", "E7 $-$ tuned weights", "P8 weight record"),
+    (E6_ID, "E6: full", f"{E6_ID}_ablate_no_hysteresis", "E6 $-$ hysteresis", "P3 FSM v2 hysteresis"),
+    (E6_ID, "E6: full", f"{E6_ID}_ablate_no_guard", "E6 $-$ guard", "P3 oscillation guard"),
+]
+
 
 LAYOUT_ORDER = [
     "smallClassic",
@@ -62,17 +101,40 @@ def two_proportion_z_test(wins_a: int, n_a: int, wins_b: int, n_b: int) -> tuple
 
 
 def compute_paired_tests(
-    rewards_a: np.ndarray, wins_a: np.ndarray, rewards_b: np.ndarray, wins_b: np.ndarray
+    rewards_a: np.ndarray,
+    wins_a: np.ndarray,
+    rewards_b: np.ndarray,
+    wins_b: np.ndarray,
+    seeds_a=None,
+    seeds_b=None,
 ) -> dict:
+    """Paired statistics between two arms.
+
+    When both `seeds_*` arrays are supplied the rows are aligned on the **seed**
+    (not on file order), so two arms with different episode counts or a resumed
+    partial run are still compared on identical games.  Without seeds the legacy
+    positional alignment is used.
+    """
+    if seeds_a is not None and seeds_b is not None:
+        index_b = {int(s): i for i, s in enumerate(seeds_b)}
+        pairs = [(i, index_b[int(s)]) for i, s in enumerate(seeds_a) if int(s) in index_b]
+        if pairs:
+            ia = np.asarray([i for i, _ in pairs], dtype=np.int64)
+            ib = np.asarray([j for _, j in pairs], dtype=np.int64)
+            rewards_a, wins_a = np.asarray(rewards_a)[ia], np.asarray(wins_a)[ia]
+            rewards_b, wins_b = np.asarray(rewards_b)[ib], np.asarray(wins_b)[ib]
+
     n = min(len(rewards_a), len(rewards_b))
     if n < 2:
         return {
+            "n": n,
             "t_stat": 0.0,
             "p_ttest": 1.0,
             "p_wilcoxon": 1.0,
             "cohens_d": 0.0,
             "p_mcnemar": 1.0,
             "p_2prop": 1.0,
+            "mean_diff": 0.0,
         }
 
     diff = rewards_a[:n] - rewards_b[:n]
@@ -133,13 +195,19 @@ def _get_col(row: dict, candidates: tuple, default=0.0):
     return default
 
 
-def load_csv_record(agent_id: str, layout_name: str, ghost_type: str = "random") -> dict | None:
+def _csv_path(agent_id: str, layout_name: str, ghost_type: str = "random") -> Path | None:
+    """Resolves the raw CSV for an arm, preferring `results/raw/`."""
     suffix = "" if ghost_type == "random" else f"_{ghost_type}"
     fname = f"{agent_id}_{layout_name}{suffix}.csv"
     csv_path = RAW_DIR / fname
     if not csv_path.exists():
         csv_path = RESULTS_DIR / fname
-    if not csv_path.exists():
+    return csv_path if csv_path.exists() else None
+
+
+def load_csv_record(agent_id: str, layout_name: str, ghost_type: str = "random") -> dict | None:
+    csv_path = _csv_path(agent_id, layout_name, ghost_type)
+    if csv_path is None:
         return None
 
     rewards, wins, steps, win_steps, revisits, stalls, dt_mean, dt_p95, dt_max, viols = (
@@ -154,9 +222,11 @@ def load_csv_record(agent_id: str, layout_name: str, ghost_type: str = "random")
         [],
         [],
     )
+    seeds_seen = []
     with open(csv_path, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
+            seeds_seen.append(int(float(row["seed"])) if row.get("seed") not in (None, "") else -1)
             rewards.append(float(_get_col(row, ("cum_reward", "reward", "score"), 0.0)))
             w = int(float(_get_col(row, ("win", "is_win"), 0)))
             s = int(float(_get_col(row, ("steps", "num_steps"), 0)))
@@ -199,6 +269,7 @@ def load_csv_record(agent_id: str, layout_name: str, ghost_type: str = "random")
 
     return {
         "n": n,
+        "seeds": np.asarray(seeds_seen, dtype=np.int64),
         "rewards": r_arr,
         "wins": w_arr,
         "reward_mean": float(np.mean(r_arr)),
@@ -231,6 +302,7 @@ def _sig_marker(p_val: float) -> str:
 
 
 def generate_analysis(ref_agent_id: str, tex_out_path: Path, ghost_type: str = "random"):
+    _ensure_utf8_stdout()
     data_by_layout = {lay: {} for lay in LAYOUT_ORDER}
 
     for lay in LAYOUT_ORDER:
@@ -265,7 +337,10 @@ def generate_analysis(ref_agent_id: str, tex_out_path: Path, ghost_type: str = "
             stw_str = f"{rec['steps_to_win']:5.0f}" if rec["steps_to_win"] > 0 else "  —  "
 
             if ref_rec is not None and agent_id != ref_agent_id:
-                st = compute_paired_tests(rec["rewards"], rec["wins"], ref_rec["rewards"], ref_rec["wins"])
+                st = compute_paired_tests(
+                    rec["rewards"], rec["wins"], ref_rec["rewards"], ref_rec["wins"],
+                    rec.get("seeds"), ref_rec.get("seeds"),
+                )
                 sig = _sig_marker(st["p_wilcoxon"])
                 diff_str = f"{st['mean_diff']:+7.1f} {sig:<3}"
                 p2_str = f"{st['p_2prop']:.4f}"
@@ -287,7 +362,7 @@ def generate_analysis(ref_agent_id: str, tex_out_path: Path, ghost_type: str = "
         "\\begin{table*}[t]",
         "\\centering",
         "\\caption{Quantitative Performance, Oscillation Telemetry, and Real-Time Compliance Across Stochastic Pac-Man Environments.}",
-        "\\label{tab:main_benchmark_results}",
+        f"\\label{{tab:main_benchmark_results{'' if ghost_type == 'random' else '_' + ghost_type}}}",
         "\\resizebox{\\textwidth}{!}{%",
         "\\begin{tabular}{llccccccccc}",
         "\\toprule",
@@ -295,10 +370,14 @@ def generate_analysis(ref_agent_id: str, tex_out_path: Path, ghost_type: str = "
         "\\midrule",
     ]
 
-    for lay_idx, lay in enumerate(LAYOUT_ORDER):
+    emitted_layouts = 0
+    for lay in LAYOUT_ORDER:
         lay_data = data_by_layout[lay]
         if not lay_data:
             continue
+        if emitted_layouts:
+            tex_lines.append("\\midrule")
+        emitted_layouts += 1
         ref_rec = lay_data.get(ref_agent_id)
         max_rew = max(r["reward_mean"] for r in lay_data.values())
         max_win = max(r["win_rate"] for r in lay_data.values())
@@ -320,7 +399,10 @@ def generate_analysis(ref_agent_id: str, tex_out_path: Path, ghost_type: str = "
             viol_str = "\\textbf{0.00\\%}" if rec["total_viols"] == 0 else f"{rec['viol_rate_pct']:.2f}\\%"
 
             if ref_rec is not None and agent_id != ref_agent_id:
-                st = compute_paired_tests(rec["rewards"], rec["wins"], ref_rec["rewards"], ref_rec["wins"])
+                st = compute_paired_tests(
+                    rec["rewards"], rec["wins"], ref_rec["rewards"], ref_rec["wins"],
+                    rec.get("seeds"), ref_rec.get("seeds"),
+                )
                 sig = _sig_marker(st["p_wilcoxon"])
                 d_col = f"${st['cohens_d']:+.2f}${sig}"
             else:
@@ -330,9 +412,6 @@ def generate_analysis(ref_agent_id: str, tex_out_path: Path, ghost_type: str = "
                 f"{lay_col} & {label_tex} & {rec['n']} & {rew_val} & {win_val} & {stw_tex} & "
                 f"{rec['revisit_pct']:.1f}\\% & {rec['dt_mean']:.2f} & {rec['dt_p95']:.2f} & {viol_str} & {d_col} \\\\"
             )
-
-        if lay_idx < len(LAYOUT_ORDER) - 1:
-            tex_lines.append("\\midrule")
 
     tex_lines.extend(
         [
@@ -350,6 +429,107 @@ def generate_analysis(ref_agent_id: str, tex_out_path: Path, ghost_type: str = "
     print(f"\n[OK] IEEE LaTeX Table exported to: {tex_out_path}\n")
 
 
+def generate_ablation_table(ref_agent_id: str, tex_out_path: Path, ghost_type: str = "random") -> int:
+    """Emits the P9 ablation study table (one row per ablated component vs its full arm).
+
+    The main table answers "which architecture wins"; this one answers "which
+    mechanism inside it matters".  Rows are emitted only for arms whose raw CSV
+    exists, and a row is skipped when its full-arm parent is missing, so a partially
+    completed sweep still produces a truthful table instead of a fabricated one.
+
+    Returns the number of ablation rows written.
+    """
+    _ensure_utf8_stdout()
+    rows = []
+    for lay in LAYOUT_ORDER:
+        for parent_id, parent_label, ablated_id, ablated_label, mechanism in ABLATION_ARMS:
+            parent = load_csv_record(parent_id, lay, ghost_type=ghost_type)
+            ablated = load_csv_record(ablated_id, lay, ghost_type=ghost_type)
+            if parent is None or ablated is None:
+                continue
+            st = compute_paired_tests(
+                ablated["rewards"], ablated["wins"], parent["rewards"], parent["wins"],
+                ablated.get("seeds"), parent.get("seeds"),
+            )
+            rows.append(
+                {
+                    "layout": lay,
+                    "parent_label": parent_label,
+                    "label": ablated_label,
+                    "mechanism": mechanism,
+                    "ablated_id": ablated_id,
+                    "parent_id": parent_id,
+                    "n": ablated["n"],
+                    "win": ablated["win_rate"],
+                    "ci_low": ablated["win_ci_low"],
+                    "ci_high": ablated["win_ci_high"],
+                    "d_win": ablated["win_rate"] - parent["win_rate"],
+                    "p": st["p_mcnemar"],
+                    "d_reward": st["mean_diff"],
+                    "dt": ablated["dt_mean"],
+                    "d_dt": ablated["dt_mean"] - parent["dt_mean"],
+                }
+            )
+
+    lines = [
+        "% ===========================================================================",
+        "% AUTO-GENERATED IEEE BOOKTABS ABLATION TABLE - COPY DIRECTLY INTO OVERLEAF",
+        "% Table is empty when no ablation arm has been benchmarked yet (never faked).",
+        "% ===========================================================================",
+        "\\begin{table*}[t]",
+        "\\centering",
+        "\\caption{Component Ablation of the Proposed Architectures (Paired Episodes). "
+        "$\\Delta$ is measured against the corresponding full model; see the source-CSV "
+        "provenance comments below for exactly which run each row came from.}",
+        "\\label{tab:ablation_study" + ("" if ghost_type == "random" else "_" + ghost_type) + "}",
+        "\\resizebox{\\textwidth}{!}{%",
+        "\\begin{tabular}{lllccccccc}",
+        "\\toprule",
+        "\\textbf{Layout} & \\textbf{Full Model} & \\textbf{Ablated Component} & $N$ & "
+        "\\textbf{Win (\\%) [95\\% CI]} & \\textbf{$\\Delta$Win (pp)} & \\textbf{McNemar $p$} & "
+        "\\textbf{$\\Delta$Reward} & \\textbf{DT (ms)} & \\textbf{$\\Delta$DT (ms)} \\\\",
+        "\\midrule",
+    ]
+
+    emitted_layouts = 0
+    for lay in LAYOUT_ORDER:
+        lay_rows = [r for r in rows if r["layout"] == lay]
+        if not lay_rows:
+            continue
+        if emitted_layouts:
+            lines.append("\\midrule")
+        emitted_layouts += 1
+        for i, r in enumerate(lay_rows):
+            lay_col = (
+                f"\\multirow{{{len(lay_rows)}}}{{*}}{{\\texttt{{{lay}}}}}" if i == 0 else ""
+            )
+            sig = _sig_marker(r["p"])
+            p_tex = f"{r['p']:.3f}{sig}" if r["p"] >= 0.001 else "$<$0.001$^{***}$"
+            lines.append(
+                f"{lay_col} & {r['parent_label']} & {r['label']} & {r['n']} & "
+                f"{r['win']:.1f}\\% [{r['ci_low']:.1f}, {r['ci_high']:.1f}] & "
+                f"{r['d_win']:+.1f} & {p_tex} & {r['d_reward']:+.1f} & "
+                f"{r['dt']:.2f} & {r['d_dt']:+.2f} \\\\"
+            )
+
+    lines.extend(["\\bottomrule", "\\end{tabular}%", "}", "\\end{table*}"])
+    lines.append("")
+    lines.append("% ---- row provenance (source CSV + mtime; verify freshness before citing) ----")
+    for r in rows:
+        p = _csv_path(r["ablated_id"], r["layout"], ghost_type=ghost_type)
+        if p is None:  # pragma: no cover - row exists only when the file does
+            continue
+        stamp = datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds")
+        lines.append(f"% {r['layout']:<18} {r['ablated_id']:<52} {stamp}  {p.name}")
+    if not rows:
+        lines.append("% (no ablation arm has been benchmarked yet)")
+
+    tex_out_path.parent.mkdir(parents=True, exist_ok=True)
+    tex_out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[OK] IEEE ablation table exported to: {tex_out_path} ({len(rows)} rows)")
+    return len(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Statistical analysis & IEEE LaTeX table generator")
     parser.add_argument("--ref", type=str, default="E4_FSM_FastBounded_Expectimax", help="ID agen referensi")
@@ -357,11 +537,28 @@ def main():
     parser.add_argument(
         "--export-tex",
         type=str,
-        default=str(RESULTS_DIR / "ieee_tables.tex"),
-        help="Lokasi file output LaTeX (.tex)",
+        default=None,
+        help="Lokasi file output LaTeX (.tex); default results/ieee_tables.tex (+ _directional)",
+    )
+    parser.add_argument(
+        "--ablation-tex",
+        type=str,
+        default=None,
+        help="Lokasi tabel ablasi P9; default results/ieee_ablation_tables.tex (+ _directional)",
     )
     args = parser.parse_args()
-    generate_analysis(args.ref, Path(args.export_tex), ghost_type=args.ghost)
+
+    # DirectionalGhost runs must not overwrite the RandomGhost tables, otherwise the
+    # paper could silently cite the wrong ghost policy.
+    ghost_suffix = "" if args.ghost == "random" else f"_{args.ghost}"
+    tex_path = Path(args.export_tex) if args.export_tex else RESULTS_DIR / f"ieee_tables{ghost_suffix}.tex"
+    abl_path = (
+        Path(args.ablation_tex)
+        if args.ablation_tex
+        else RESULTS_DIR / f"ieee_ablation_tables{ghost_suffix}.tex"
+    )
+    generate_analysis(args.ref, tex_path, ghost_type=args.ghost)
+    generate_ablation_table(args.ref, abl_path, ghost_type=args.ghost)
 
 
 if __name__ == "__main__":
