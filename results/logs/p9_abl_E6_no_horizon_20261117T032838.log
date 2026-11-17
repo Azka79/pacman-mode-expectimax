@@ -1,0 +1,110 @@
+C:\Users\nadiy\.conda\envs\condaEnv\python.exe -m experiments.runner --agents E6 --layouts mediumClassic originalClassic --episodes 100 --base-seed 1000 --ghost random --tick-ms 0.0 --budget-mode time --max-steps 3000 --ablate no_horizon
+
+
+===================================================================================================
+ PAC-MAN MODE-GUIDED ADAPTIVE EXPECTIMAX  Real-Time Benchmark Suite (Phase P3)
+===================================================================================================
+  Timestamp           2026-11-17 03:28:39 | Git: unknown
+  Runtime             Python 3.14.8 | Windows 11 (AMD64) | 4 logical CPUs
+  Decision Budget     40.0 ms/move | Max Steps: 3000/ep
+  Tick Protocol       off | budget-mode time
+  Ghost Policy        RandomGhost | Ablate: ['no_horizon']
+  Agents              E6 (E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon)
+  Layouts             mediumClassic, originalClassic
+  Protocol            100 paired episodes/config | seeds 1000..1099
+  Workload            2 configs x 100 eps = 200 games | GUI off
+===================================================================================================
+
+===================================================================================================
+ RUN 1/2  [E6] E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon
+===================================================================================================
+  Category            Main Contribution
+  Role                Proposed Sync Architecture (P4) — Numba Value-Aware Interaction-Horizon Expectimax
+  Tactical Router     ModeFSMv2 (Hysteresis + Smooth Weights) + Guard ['no_horizon']
+  Leaf Evaluator      UnifiedEvaluator + O(1) Multi-Source BFS FoodField
+  Search Engine       Numba @njit Iterative Deepening (d <= 16) + Value-Aware Horizon (d > 2r and K*exp(-(d-2r)/tau) < eps)
+  Time Budget         22.0 ms / 8,500 nodes strict full-depth commit (budget-mode=time)
+---------------------------------------------------------------------------------------------------
+  Environment         mediumClassic | 20x11 (220 cells) | 2 RandomGhosts (branching <= 64)
+  Targets             97 pellets (+10) | 2 capsules (scared ghost +200)
+  Protocol            100 eps | seeds 1000..1099 | max_steps=3000 | GUI off
+===================================================================================================
+
+ Evaluation
+---------------------------------------------------------------------------------------------------
+ 10/100 ==>....................... ETA 03m:15s 2.17s/ep - win: 100.0% - reward: 2011.3 +/- 34.9 - steps: 178.7 - rev: 2.9% - dt: 11.15ms - viol: 1
+ 20/100 =====>.................... ETA 02m:44s 2.05s/ep - win: 100.0% - reward: 2014.1 +/- 22.6 - steps: 165.9 - rev: 2.4% - dt: 11.32ms - viol: 4
+ 30/100 =======>.................. ETA 02m:27s 2.11s/ep - win: 100.0% - reward: 1993.4 +/- 24.6 - steps: 170.0 - rev: 2.5% - dt: 11.39ms - viol: 5
+ 40/100 ==========>............... ETA 02m:07s 2.11s/ep - win: 100.0% - reward: 2016.1 +/- 20.0 - steps: 168.9 - rev: 2.7% - dt: 11.48ms - viol: 5
+ 50/100 =============>............ ETA 01m:47s 2.15s/ep - win: 100.0% - reward: 2015.0 +/- 17.2 - steps: 171.0 - rev: 2.6% - dt: 11.54ms - viol: 5
+ 60/100 ===============>.......... ETA 01m:26s 2.15s/ep - win: 100.0% - reward: 2005.1 +/- 15.4 - steps: 171.5 - rev: 2.7% - dt: 11.54ms - viol: 5
+ 70/100 ==================>....... ETA 01m:05s 2.16s/ep - win: 100.0% - reward: 2000.2 +/- 15.0 - steps: 172.7 - rev: 2.6% - dt: 11.50ms - viol: 5
+ 80/100 ====================>..... ETA 00m:44s 2.18s/ep - win: 98.8% - reward: 1970.2 +/- 20.1 - steps: 174.6 - rev: 2.7% - dt: 11.49ms - viol: 5
+ 90/100 =======================>.. ETA 00m:22s 2.21s/ep - win: 98.9% - reward: 1976.3 +/- 18.4 - steps: 175.7 - rev: 2.6% - dt: 11.57ms - viol: 5
+100/100 ========================== 03m:40s 2.20s/ep - win: 99.0% - reward: 1974.7 +/- 17.0 - steps: 175.1 - rev: 2.6% - dt: 11.57ms - viol: 5
+
+ Summary | E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon on mediumClassic (RandomGhost)
+---------------------------------------------------------------------------------------------------
+  Reward              1974.70 +/- 17.03 | median 2043.5 | range [886, 2136]
+  Outcomes            win 99.0% (95% CI [94.5%, 99.8%]) | loss 1.0% (1/100) | stalled 0/100
+  Trajectory          175.1 steps/ep | steps/win 175.2 | steps/pellet 1.81
+  Oscillation         revisit(A-B-A) 2.58% | unique cells 57.9% | max stall streak 25.5 steps
+  Latency             mean 11.565 ms | p50 10.238 ms | p95 20.332 ms | p99 28.199 ms | max 56.555 ms
+  40ms Compliance     5 / 17,510 violations (0.0286%)
+  Search Telemetry    8453.8 nodes/move | budget stops 17417/17510 (99.5%)
+  Depth Distribution  d=1: 94 (0.5%), d=3: 929 (5.3%), d=4: 5488 (31.3%), d=5: 6258 (35.7%), d=6: 3330 (19.0%), d=7: 1097 (6.3%), d=8: 255 (1.5%), d=9: 38 (0.2%), d=10: 15 (0.1%), d=11: 5 (0.0%), d=12: 1 (0.0%)
+  Wall-Clock          03m:40s
+  Raw & Summary CSV   D:\opencode-work\results\raw\E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon_mediumClassic.csv  |  results/summary/E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon_mediumClassic.csv
+===================================================================================================
+
+===================================================================================================
+ RUN 2/2  [E6] E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon
+===================================================================================================
+  Category            Main Contribution
+  Role                Proposed Sync Architecture (P4) — Numba Value-Aware Interaction-Horizon Expectimax
+  Tactical Router     ModeFSMv2 (Hysteresis + Smooth Weights) + Guard ['no_horizon']
+  Leaf Evaluator      UnifiedEvaluator + O(1) Multi-Source BFS FoodField
+  Search Engine       Numba @njit Iterative Deepening (d <= 16) + Value-Aware Horizon (d > 2r and K*exp(-(d-2r)/tau) < eps)
+  Time Budget         22.0 ms / 8,500 nodes strict full-depth commit (budget-mode=time)
+---------------------------------------------------------------------------------------------------
+  Environment         originalClassic | 28x27 (756 cells) | 4 RandomGhosts (branching <= 1024)
+  Targets             229 pellets (+10) | 4 capsules (scared ghost +200)
+  Protocol            100 eps | seeds 1000..1099 | max_steps=3000 | GUI off
+===================================================================================================
+
+ Evaluation
+---------------------------------------------------------------------------------------------------
+ 10/100 ==>....................... ETA 10m:44s 7.16s/ep - win: 100.0% - reward: 3512.4 +/- 111.4 - steps: 457.6 - rev: 1.8% - dt: 12.62ms - viol: 1
+ 20/100 =====>.................... ETA 11m:22s 8.52s/ep - win: 90.0% - reward: 3190.5 +/- 173.6 - steps: 551.0 - rev: 1.9% - dt: 12.42ms - viol: 2
+ 30/100 =======>.................. ETA 11m:06s 9.52s/ep - win: 86.7% - reward: 3110.1 +/- 129.0 - steps: 586.2 - rev: 1.9% - dt: 13.07ms - viol: 7
+ 40/100 ==========>............... ETA 09m:25s 9.42s/ep - win: 90.0% - reward: 3203.3 +/- 104.2 - steps: 566.5 - rev: 1.9% - dt: 13.33ms - viol: 10
+ 50/100 =============>............ ETA 08m:46s 10.51s/ep - win: 90.0% - reward: 3154.4 +/- 121.3 - steps: 631.0 - rev: 1.8% - dt: 13.25ms - viol: 21
+ 60/100 ===============>.......... ETA 07m:03s 10.58s/ep - win: 91.7% - reward: 3193.4 +/- 103.9 - steps: 642.8 - rev: 1.8% - dt: 13.11ms - viol: 23
+ 70/100 ==================>....... ETA 05m:05s 10.15s/ep - win: 91.4% - reward: 3207.8 +/- 91.6 - steps: 622.8 - rev: 1.8% - dt: 12.96ms - viol: 24
+ 80/100 ====================>..... ETA 03m:26s 10.32s/ep - win: 91.2% - reward: 3170.9 +/- 92.3 - steps: 637.0 - rev: 1.9% - dt: 12.89ms - viol: 28
+ 90/100 =======================>.. ETA 01m:41s 10.07s/ep - win: 92.2% - reward: 3229.5 +/- 84.5 - steps: 616.5 - rev: 1.9% - dt: 13.06ms - viol: 30
+100/100 ========================== 16m:32s 9.92s/ep - win: 92.0% - reward: 3217.4 +/- 78.3 - steps: 609.6 - rev: 1.9% - dt: 13.00ms - viol: 34
+
+ Summary | E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon on originalClassic (RandomGhost)
+---------------------------------------------------------------------------------------------------
+  Reward              3217.38 +/- 78.31 | median 3424.5 | range [-439, 4233]
+  Outcomes            win 92.0% (95% CI [85.0%, 95.9%]) | loss 8.0% (8/100) | stalled 0/100
+  Trajectory          609.6 steps/ep | steps/win 592.5 | steps/pellet 2.69
+  Oscillation         revisit(A-B-A) 1.86% | unique cells 51.4% | max stall streak 188.3 steps
+  Latency             mean 12.995 ms | p50 11.517 ms | p95 22.747 ms | p99 29.463 ms | max 77.000 ms
+  40ms Compliance     34 / 60,962 violations (0.0558%)
+  Search Telemetry    8459.7 nodes/move | budget stops 60775/60962 (99.7%)
+  Depth Distribution  d=1: 178 (0.3%), d=2: 595 (1.0%), d=3: 8391 (13.8%), d=4: 23333 (38.3%), d=5: 20106 (33.0%), d=6: 6961 (11.4%), d=7: 1225 (2.0%), d=8: 133 (0.2%), d=9: 26 (0.0%), d=10: 5 (0.0%), d=16: 9 (0.0%)
+  Wall-Clock          16m:32s
+  Raw & Summary CSV   D:\opencode-work\results\raw\E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon_originalClassic.csv  |  results/summary/E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon_originalClassic.csv
+===================================================================================================
+
+================================================================================================================================================
+ FINAL SESSION SUMMARY  Consolidated Experimental Results (Phase P3)
+================================================================================================================================================
+  Layout          | Agent ID                             |  Eps | Mean Reward +/- SE |     Win % (95% CI) | Revisit | Steps/W |   P95 DT |  Viol
+------------------------------------------------------------------------------------------------------------------------------------------------
+  mediumClassic   | E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon |  100 |  1974.70 +/- 17.03 |     99.0% [95,100] |    2.6% |     175 |  20.33ms |     5
+  originalClassic | E6_SyncTopology_Bounded_Expectimax_ablate_no_horizon |  100 |  3217.38 +/- 78.31 |      92.0% [85,96] |    1.9% |     592 |  22.75ms |    34
+================================================================================================================================================
+

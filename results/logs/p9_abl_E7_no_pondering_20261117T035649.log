@@ -1,0 +1,110 @@
+C:\Users\nadiy\.conda\envs\condaEnv\python.exe -m experiments.runner --agents E7 --layouts mediumClassic originalClassic --episodes 100 --base-seed 1000 --ghost random --tick-ms 0.0 --budget-mode time --max-steps 3000 --ablate no_pondering
+
+
+===================================================================================================
+ PAC-MAN MODE-GUIDED ADAPTIVE EXPECTIMAX  Real-Time Benchmark Suite (Phase P3)
+===================================================================================================
+  Timestamp           2026-11-17 03:56:50 | Git: unknown
+  Runtime             Python 3.14.8 | Windows 11 (AMD64) | 4 logical CPUs
+  Decision Budget     40.0 ms/move | Max Steps: 3000/ep
+  Tick Protocol       off | budget-mode time
+  Ghost Policy        RandomGhost | Ablate: ['no_pondering']
+  Agents              E7 (E7_AsyncPondering_Expectimax_ablate_no_pondering)
+  Layouts             mediumClassic, originalClassic
+  Protocol            100 paired episodes/config | seeds 1000..1099
+  Workload            2 configs x 100 eps = 200 games | GUI off
+===================================================================================================
+
+===================================================================================================
+ RUN 1/2  [E7] E7_AsyncPondering_Expectimax_ablate_no_pondering
+===================================================================================================
+  Category            Main Edge Contribution
+  Role                Proposed Async Architecture (P6) — TT-Gated Reflex + Worker Pondering + Lock-Free TT
+  Tactical Router     ModeFSMv2 (Hysteresis + Smooth Weights) + Guard ['no_pondering']
+  Leaf Evaluator      UnifiedEvaluator + O(1) Multi-Source BFS FoodField
+  Search Engine       Core-0 Reflex (depth-1) + TT Probe (exact Zobrist hash) + Lazy-SMP Workers Pondering (iterative deepening, horizon pruning)
+  Time Budget         Reflex O(1) + TT probe O(1) + async workers (budget-mode=time)
+---------------------------------------------------------------------------------------------------
+  Environment         mediumClassic | 20x11 (220 cells) | 2 RandomGhosts (branching <= 64)
+  Targets             97 pellets (+10) | 2 capsules (scared ghost +200)
+  Protocol            100 eps | seeds 1000..1099 | max_steps=3000 | GUI off
+===================================================================================================
+
+ Evaluation
+---------------------------------------------------------------------------------------------------
+ 10/100 ==>....................... ETA 00m:52s 577ms/ep - win: 100.0% - reward: 2041.2 +/- 31.7 - steps: 168.8 - rev: 2.5% - dt: 2.60ms - viol: 0
+ 20/100 =====>.................... ETA 00m:49s 608ms/ep - win: 100.0% - reward: 2003.0 +/- 26.4 - steps: 177.1 - rev: 2.7% - dt: 2.62ms - viol: 0
+ 30/100 =======>.................. ETA 00m:41s 591ms/ep - win: 100.0% - reward: 1991.9 +/- 22.6 - steps: 171.5 - rev: 2.6% - dt: 2.64ms - viol: 0
+ 40/100 ==========>............... ETA 00m:35s 587ms/ep - win: 100.0% - reward: 2014.8 +/- 18.5 - steps: 170.2 - rev: 2.7% - dt: 2.64ms - viol: 0
+ 50/100 =============>............ ETA 00m:29s 582ms/ep - win: 96.0% - reward: 1949.4 +/- 44.1 - steps: 168.8 - rev: 2.8% - dt: 2.64ms - viol: 0
+ 60/100 ===============>.......... ETA 00m:23s 586ms/ep - win: 95.0% - reward: 1939.3 +/- 40.3 - steps: 169.0 - rev: 2.8% - dt: 2.66ms - viol: 0
+ 70/100 ==================>....... ETA 00m:18s 592ms/ep - win: 95.7% - reward: 1950.0 +/- 34.9 - steps: 170.0 - rev: 2.8% - dt: 2.67ms - viol: 0
+ 80/100 ====================>..... ETA 00m:12s 597ms/ep - win: 96.2% - reward: 1946.7 +/- 31.2 - steps: 172.1 - rev: 2.9% - dt: 2.66ms - viol: 0
+ 90/100 =======================>.. ETA 00m:06s 599ms/ep - win: 96.7% - reward: 1949.4 +/- 28.1 - steps: 172.8 - rev: 2.8% - dt: 2.66ms - viol: 0
+100/100 ========================== 01m:00s 600ms/ep - win: 97.0% - reward: 1948.1 +/- 25.7 - steps: 172.9 - rev: 2.8% - dt: 2.67ms - viol: 0
+
+ Summary | E7_AsyncPondering_Expectimax_ablate_no_pondering on mediumClassic (RandomGhost)
+---------------------------------------------------------------------------------------------------
+  Reward              1948.09 +/- 25.73 | median 2012.5 | range [298, 2143]
+  Outcomes            win 97.0% (95% CI [91.5%, 99.0%]) | loss 3.0% (3/100) | stalled 0/100
+  Trajectory          172.9 steps/ep | steps/win 174.4 | steps/pellet 1.79
+  Oscillation         revisit(A-B-A) 2.84% | unique cells 58.3% | max stall streak 24.9 steps
+  Latency             mean 2.666 ms | p50 2.983 ms | p95 4.317 ms | p99 6.042 ms | max 16.846 ms
+  40ms Compliance     0 / 17,291 violations (0.0000%)
+  Search Telemetry    2541.6 nodes/move | budget stops 0/17291 (0.0%)
+  Depth Distribution  d=1: 192 (1.1%), d=2: 3 (0.0%), d=3: 1648 (9.5%), d=4: 6797 (39.3%), d=5: 8651 (50.0%)
+  Wall-Clock          01m:00s
+  Raw & Summary CSV   D:\opencode-work\results\raw\E7_AsyncPondering_Expectimax_ablate_no_pondering_mediumClassic.csv  |  results/summary/E7_AsyncPondering_Expectimax_ablate_no_pondering_mediumClassic.csv
+===================================================================================================
+
+===================================================================================================
+ RUN 2/2  [E7] E7_AsyncPondering_Expectimax_ablate_no_pondering
+===================================================================================================
+  Category            Main Edge Contribution
+  Role                Proposed Async Architecture (P6) — TT-Gated Reflex + Worker Pondering + Lock-Free TT
+  Tactical Router     ModeFSMv2 (Hysteresis + Smooth Weights) + Guard ['no_pondering']
+  Leaf Evaluator      UnifiedEvaluator + O(1) Multi-Source BFS FoodField
+  Search Engine       Core-0 Reflex (depth-1) + TT Probe (exact Zobrist hash) + Lazy-SMP Workers Pondering (iterative deepening, horizon pruning)
+  Time Budget         Reflex O(1) + TT probe O(1) + async workers (budget-mode=time)
+---------------------------------------------------------------------------------------------------
+  Environment         originalClassic | 28x27 (756 cells) | 4 RandomGhosts (branching <= 1024)
+  Targets             229 pellets (+10) | 4 capsules (scared ghost +200)
+  Protocol            100 eps | seeds 1000..1099 | max_steps=3000 | GUI off
+===================================================================================================
+
+ Evaluation
+---------------------------------------------------------------------------------------------------
+ 10/100 ==>....................... ETA 04m:42s 3.13s/ep - win: 100.0% - reward: 3252.1 +/- 257.2 - steps: 737.9 - rev: 2.1% - dt: 1.93ms - viol: 0
+ 20/100 =====>.................... ETA 03m:22s 2.53s/ep - win: 100.0% - reward: 3345.3 +/- 136.9 - steps: 594.6 - rev: 2.0% - dt: 1.93ms - viol: 0
+ 30/100 =======>.................. ETA 02m:58s 2.54s/ep - win: 96.7% - reward: 3306.3 +/- 105.2 - steps: 593.3 - rev: 2.1% - dt: 1.96ms - viol: 0
+ 40/100 ==========>............... ETA 02m:34s 2.57s/ep - win: 97.5% - reward: 3338.1 +/- 95.6 - steps: 594.1 - rev: 2.0% - dt: 1.97ms - viol: 0
+ 50/100 =============>............ ETA 02m:07s 2.54s/ep - win: 98.0% - reward: 3339.3 +/- 80.3 - steps: 572.5 - rev: 1.9% - dt: 2.01ms - viol: 0
+ 60/100 ===============>.......... ETA 01m:42s 2.55s/ep - win: 95.0% - reward: 3318.3 +/- 71.1 - steps: 572.5 - rev: 1.9% - dt: 2.02ms - viol: 0
+ 70/100 ==================>....... ETA 01m:21s 2.70s/ep - win: 94.3% - reward: 3309.7 +/- 65.1 - steps: 600.6 - rev: 2.0% - dt: 2.05ms - viol: 0
+ 80/100 ====================>..... ETA 00m:52s 2.59s/ep - win: 91.2% - reward: 3266.5 +/- 66.2 - steps: 574.0 - rev: 2.0% - dt: 2.05ms - viol: 0
+ 90/100 =======================>.. ETA 00m:25s 2.54s/ep - win: 91.1% - reward: 3260.3 +/- 61.7 - steps: 562.9 - rev: 2.0% - dt: 2.06ms - viol: 0
+100/100 ========================== 04m:11s 2.51s/ep - win: 89.0% - reward: 3228.3 +/- 60.9 - steps: 556.5 - rev: 2.0% - dt: 2.06ms - viol: 1
+
+ Summary | E7_AsyncPondering_Expectimax_ablate_no_pondering on originalClassic (RandomGhost)
+---------------------------------------------------------------------------------------------------
+  Reward              3228.26 +/- 60.87 | median 3330.0 | range [1091, 4351]
+  Outcomes            win 89.0% (95% CI [81.4%, 93.8%]) | loss 11.0% (11/100) | stalled 0/100
+  Trajectory          556.5 steps/ep | steps/win 576.1 | steps/pellet 2.45
+  Oscillation         revisit(A-B-A) 2.04% | unique cells 52.9% | max stall streak 148.1 steps
+  Latency             mean 2.061 ms | p50 1.689 ms | p95 4.907 ms | p99 10.063 ms | max 45.031 ms
+  40ms Compliance     1 / 55,654 violations (0.0018%)
+  Search Telemetry    1784.5 nodes/move | budget stops 0/55654 (0.0%)
+  Depth Distribution  d=1: 249 (0.4%), d=2: 18 (0.0%), d=3: 900 (1.6%), d=4: 9316 (16.7%), d=5: 45171 (81.2%)
+  Wall-Clock          04m:11s
+  Raw & Summary CSV   D:\opencode-work\results\raw\E7_AsyncPondering_Expectimax_ablate_no_pondering_originalClassic.csv  |  results/summary/E7_AsyncPondering_Expectimax_ablate_no_pondering_originalClassic.csv
+===================================================================================================
+
+================================================================================================================================================
+ FINAL SESSION SUMMARY  Consolidated Experimental Results (Phase P3)
+================================================================================================================================================
+  Layout          | Agent ID                             |  Eps | Mean Reward +/- SE |     Win % (95% CI) | Revisit | Steps/W |   P95 DT |  Viol
+------------------------------------------------------------------------------------------------------------------------------------------------
+  mediumClassic   | E7_AsyncPondering_Expectimax_ablate_no_pondering |  100 |  1948.09 +/- 25.73 |      97.0% [92,99] |    2.8% |     174 |   4.32ms |     0
+  originalClassic | E7_AsyncPondering_Expectimax_ablate_no_pondering |  100 |  3228.26 +/- 60.87 |      89.0% [81,94] |    2.0% |     576 |   4.91ms |     1
+================================================================================================================================================
+

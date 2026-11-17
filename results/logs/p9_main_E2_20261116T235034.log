@@ -1,0 +1,153 @@
+C:\Users\nadiy\.conda\envs\condaEnv\python.exe -m experiments.runner --agents E2 --layouts smallClassic mediumClassic originalClassic --episodes 100 --base-seed 1000 --ghost random --tick-ms 40.0 --budget-mode time --max-steps 3000
+
+
+===================================================================================================
+ PAC-MAN MODE-GUIDED ADAPTIVE EXPECTIMAX  Real-Time Benchmark Suite (Phase P3)
+===================================================================================================
+  Timestamp           2026-11-16 23:50:34 | Git: unknown
+  Runtime             Python 3.14.8 | Windows 11 (AMD64) | 4 logical CPUs
+  Decision Budget     40.0 ms/move | Max Steps: 3000/ep
+  Tick Protocol       40.0 ms period | budget-mode time | pacing on | T_d 10.0 ms
+  Ghost Policy        RandomGhost | Ablate: None
+  Agents              E2 (E2_FSM_Expectimax_D2)
+  Layouts             smallClassic, mediumClassic, originalClassic
+  Protocol            100 paired episodes/config | seeds 1000..1099
+  Workload            3 configs x 100 eps = 300 games | GUI off
+===================================================================================================
+
+===================================================================================================
+ RUN 1/3  [E2] E2_FSM_Expectimax_D2
+===================================================================================================
+  Category            Expectimax Ablation
+  Role                Sub-Contribution 1 — 4-Mode FSM + Fixed-Depth Expectimax
+  Tactical Router     Enabled (4-Mode Rule FSM + Root Soft Guidance)
+  Leaf Evaluator      ManualHeuristicEvaluator
+  Search Engine       Fixed-Depth Expectimax (d=2)
+  Time Budget         Unbounded (Violates 40ms on complex 4-ghost mazes)
+---------------------------------------------------------------------------------------------------
+  Environment         smallClassic | 20x7 (140 cells) | 2 RandomGhosts (branching <= 64)
+  Targets             55 pellets (+10) | 2 capsules (scared ghost +200)
+  Protocol            100 eps | seeds 1000..1099 | max_steps=3000 | GUI off
+===================================================================================================
+
+ Evaluation
+---------------------------------------------------------------------------------------------------
+ 10/100 ==>....................... ETA 06m:43s 4.48s/ep - win: 100.0% - reward: 1597.9 +/- 83.4 - steps: 112.1 - rev: 10.8% - dt: 9.53ms - viol: 1
+ 20/100 =====>.................... ETA 06m:04s 4.55s/ep - win: 100.0% - reward: 1556.2 +/- 57.5 - steps: 113.8 - rev: 10.6% - dt: 9.73ms - viol: 1
+ 30/100 =======>.................. ETA 05m:16s 4.51s/ep - win: 100.0% - reward: 1570.5 +/- 44.9 - steps: 112.8 - rev: 10.5% - dt: 9.95ms - viol: 2
+ 40/100 ==========>............... ETA 04m:17s 4.29s/ep - win: 97.5% - reward: 1512.4 +/- 57.9 - steps: 107.3 - rev: 9.8% - dt: 9.94ms - viol: 4
+ 50/100 =============>............ ETA 03m:32s 4.23s/ep - win: 98.0% - reward: 1523.9 +/- 47.5 - steps: 105.9 - rev: 10.0% - dt: 9.92ms - viol: 5
+ 60/100 ===============>.......... ETA 02m:48s 4.20s/ep - win: 98.3% - reward: 1521.5 +/- 40.8 - steps: 105.0 - rev: 10.0% - dt: 9.88ms - viol: 5
+ 70/100 ==================>....... ETA 02m:04s 4.13s/ep - win: 98.6% - reward: 1503.6 +/- 37.9 - steps: 103.4 - rev: 9.7% - dt: 9.91ms - viol: 6
+ 80/100 ====================>..... ETA 01m:24s 4.18s/ep - win: 97.5% - reward: 1494.8 +/- 36.8 - steps: 104.6 - rev: 10.1% - dt: 9.98ms - viol: 6
+ 90/100 =======================>.. ETA 00m:41s 4.15s/ep - win: 95.6% - reward: 1472.4 +/- 40.4 - steps: 103.7 - rev: 10.2% - dt: 10.00ms - viol: 6
+100/100 ========================== 06m:56s 4.16s/ep - win: 96.0% - reward: 1471.5 +/- 37.8 - steps: 104.0 - rev: 10.1% - dt: 10.09ms - viol: 6
+
+ Summary | E2_FSM_Expectimax_D2 on smallClassic (RandomGhost)
+---------------------------------------------------------------------------------------------------
+  Reward              1471.46 +/- 37.81 | median 1563.5 | range [-333, 1776]
+  Outcomes            win 96.0% (95% CI [90.2%, 98.4%]) | loss 4.0% (4/100) | stalled 0/100
+  Trajectory          104.0 steps/ep | steps/win 105.7 | steps/pellet 1.91
+  Oscillation         revisit(A-B-A) 10.14% | unique cells 57.1% | max stall streak 21.1 steps
+  Latency             mean 10.092 ms | p50 8.339 ms | p95 26.127 ms | p99 36.536 ms | max 43.067 ms
+  40ms Compliance     6 / 10,404 violations (0.0577%)
+  Tick Protocol       40.0 ms period | 10,404 ticks | overruns 13 (0.125%) | lateness p95 0.00 ms
+  Decision Latency    p95 26.13 ms | misses 4,017 (T_d 10.0 ms)
+  Wall-Clock          06m:56s
+  Raw & Summary CSV   D:\opencode-work\results\raw\E2_FSM_Expectimax_D2_smallClassic.csv  |  results/summary/E2_FSM_Expectimax_D2_smallClassic.csv
+===================================================================================================
+
+===================================================================================================
+ RUN 2/3  [E2] E2_FSM_Expectimax_D2
+===================================================================================================
+  Category            Expectimax Ablation
+  Role                Sub-Contribution 1 — 4-Mode FSM + Fixed-Depth Expectimax
+  Tactical Router     Enabled (4-Mode Rule FSM + Root Soft Guidance)
+  Leaf Evaluator      ManualHeuristicEvaluator
+  Search Engine       Fixed-Depth Expectimax (d=2)
+  Time Budget         Unbounded (Violates 40ms on complex 4-ghost mazes)
+---------------------------------------------------------------------------------------------------
+  Environment         mediumClassic | 20x11 (220 cells) | 2 RandomGhosts (branching <= 64)
+  Targets             97 pellets (+10) | 2 capsules (scared ghost +200)
+  Protocol            100 eps | seeds 1000..1099 | max_steps=3000 | GUI off
+===================================================================================================
+
+ Evaluation
+---------------------------------------------------------------------------------------------------
+ 10/100 ==>....................... ETA 11m:37s 7.74s/ep - win: 100.0% - reward: 1936.3 +/- 56.4 - steps: 193.7 - rev: 14.5% - dt: 9.79ms - viol: 4
+ 20/100 =====>.................... ETA 09m:46s 7.33s/ep - win: 90.0% - reward: 1847.2 +/- 81.3 - steps: 183.2 - rev: 15.7% - dt: 9.76ms - viol: 8
+ 30/100 =======>.................. ETA 08m:19s 7.12s/ep - win: 93.3% - reward: 1865.5 +/- 58.7 - steps: 178.2 - rev: 13.9% - dt: 9.83ms - viol: 14
+ 40/100 ==========>............... ETA 07m:07s 7.11s/ep - win: 95.0% - reward: 1907.4 +/- 45.8 - steps: 177.8 - rev: 13.3% - dt: 9.87ms - viol: 20
+ 50/100 =============>............ ETA 05m:49s 6.97s/ep - win: 94.0% - reward: 1886.6 +/- 51.6 - steps: 174.4 - rev: 13.4% - dt: 9.93ms - viol: 25
+ 60/100 ===============>.......... ETA 04m:39s 6.97s/ep - win: 95.0% - reward: 1891.5 +/- 43.9 - steps: 174.3 - rev: 13.6% - dt: 9.99ms - viol: 34
+ 70/100 ==================>....... ETA 03m:27s 6.89s/ep - win: 95.7% - reward: 1888.4 +/- 38.6 - steps: 172.4 - rev: 13.4% - dt: 9.99ms - viol: 40
+ 80/100 ====================>..... ETA 02m:19s 6.94s/ep - win: 96.2% - reward: 1900.8 +/- 34.3 - steps: 173.6 - rev: 13.9% - dt: 9.93ms - viol: 45
+ 90/100 =======================>.. ETA 01m:10s 6.98s/ep - win: 96.7% - reward: 1901.6 +/- 31.2 - steps: 174.5 - rev: 14.1% - dt: 9.99ms - viol: 50
+100/100 ========================== 11m:40s 7.00s/ep - win: 97.0% - reward: 1904.5 +/- 28.2 - steps: 175.0 - rev: 14.5% - dt: 9.97ms - viol: 58
+
+ Summary | E2_FSM_Expectimax_D2 on mediumClassic (RandomGhost)
+---------------------------------------------------------------------------------------------------
+  Reward              1904.47 +/- 28.22 | median 1918.0 | range [162, 2136]
+  Outcomes            win 97.0% (95% CI [91.5%, 99.0%]) | loss 3.0% (3/100) | stalled 0/100
+  Trajectory          175.0 steps/ep | steps/win 176.0 | steps/pellet 1.82
+  Oscillation         revisit(A-B-A) 14.47% | unique cells 58.3% | max stall streak 29.4 steps
+  Latency             mean 9.967 ms | p50 7.869 ms | p95 29.584 ms | p99 40.321 ms | max 79.412 ms
+  40ms Compliance     58 / 17,503 violations (0.3314%)
+  Tick Protocol       40.0 ms period | 17,503 ticks | overruns 85 (0.486%) | lateness p95 0.00 ms
+  Decision Latency    p95 29.58 ms | misses 6,177 (T_d 10.0 ms)
+  Wall-Clock          11m:40s
+  Raw & Summary CSV   D:\opencode-work\results\raw\E2_FSM_Expectimax_D2_mediumClassic.csv  |  results/summary/E2_FSM_Expectimax_D2_mediumClassic.csv
+===================================================================================================
+
+===================================================================================================
+ RUN 3/3  [E2] E2_FSM_Expectimax_D2
+===================================================================================================
+  Category            Expectimax Ablation
+  Role                Sub-Contribution 1 — 4-Mode FSM + Fixed-Depth Expectimax
+  Tactical Router     Enabled (4-Mode Rule FSM + Root Soft Guidance)
+  Leaf Evaluator      ManualHeuristicEvaluator
+  Search Engine       Fixed-Depth Expectimax (d=2)
+  Time Budget         Unbounded (Violates 40ms on complex 4-ghost mazes)
+---------------------------------------------------------------------------------------------------
+  Environment         originalClassic | 28x27 (756 cells) | 4 RandomGhosts (branching <= 1024)
+  Targets             229 pellets (+10) | 4 capsules (scared ghost +200)
+  Protocol            100 eps | seeds 1000..1099 | max_steps=3000 | GUI off
+===================================================================================================
+
+ Evaluation
+---------------------------------------------------------------------------------------------------
+ 10/100 ==>....................... ETA 01h:07m:32s 45.02s/ep - win: 80.0% - reward: 2632.3 +/- 175.9 - steps: 1043.7 - rev: 50.5% - dt: 28.00ms - viol: 1862
+ 20/100 =====>.................... ETA 01h:02m:28s 46.84s/ep - win: 75.0% - reward: 2541.1 +/- 183.9 - steps: 1081.9 - rev: 50.7% - dt: 28.27ms - viol: 3938
+ 30/100 =======>.................. ETA 52m:47s 45.25s/ep - win: 73.3% - reward: 2603.7 +/- 147.9 - steps: 1039.2 - rev: 51.3% - dt: 28.63ms - viol: 5733
+ 40/100 ==========>............... ETA 42m:04s 42.07s/ep - win: 72.5% - reward: 2659.3 +/- 126.3 - steps: 965.6 - rev: 50.2% - dt: 28.68ms - viol: 7077
+ 50/100 =============>............ ETA 33m:19s 39.98s/ep - win: 72.0% - reward: 2725.9 +/- 108.6 - steps: 918.1 - rev: 48.6% - dt: 28.67ms - viol: 8401
+ 60/100 ===============>.......... ETA 26m:04s 39.10s/ep - win: 73.3% - reward: 2747.8 +/- 96.8 - steps: 898.9 - rev: 48.0% - dt: 28.51ms - viol: 9828
+ 70/100 ==================>....... ETA 19m:38s 39.27s/ep - win: 74.3% - reward: 2704.0 +/- 90.6 - steps: 903.4 - rev: 47.4% - dt: 28.46ms - viol: 11458
+ 80/100 ====================>..... ETA 12m:54s 38.72s/ep - win: 77.5% - reward: 2757.4 +/- 84.3 - steps: 890.4 - rev: 46.2% - dt: 28.55ms - viol: 12913
+ 90/100 =======================>.. ETA 06m:38s 39.83s/ep - win: 78.9% - reward: 2724.5 +/- 82.7 - steps: 914.6 - rev: 46.4% - dt: 28.81ms - viol: 15083
+100/100 ========================== 01h:05m:43s 39.43s/ep - win: 80.0% - reward: 2742.1 +/- 76.8 - steps: 905.8 - rev: 46.5% - dt: 28.78ms - viol: 16567
+
+ Summary | E2_FSM_Expectimax_D2 on originalClassic (RandomGhost)
+---------------------------------------------------------------------------------------------------
+  Reward              2742.13 +/- 76.84 | median 2962.0 | range [69, 4093]
+  Outcomes            win 80.0% (95% CI [71.1%, 86.7%]) | loss 20.0% (20/100) | stalled 1/100
+  Trajectory          905.8 steps/ep | steps/win 927.3 | steps/pellet 4.04
+  Oscillation         revisit(A-B-A) 46.45% | unique cells 32.2% | max stall streak 319.6 steps
+  Latency             mean 28.778 ms | p50 22.062 ms | p95 81.630 ms | p99 182.341 ms | max 632.499 ms
+  40ms Compliance     16567 / 90,576 violations (18.2907%)
+  Tick Protocol       40.0 ms period | 90,576 ticks | overruns 24,482 (27.029%) | lateness p95 50.27 ms
+  Decision Latency    p95 81.63 ms | misses 83,224 (T_d 10.0 ms)
+  Wall-Clock          01h:05m:43s
+  Raw & Summary CSV   D:\opencode-work\results\raw\E2_FSM_Expectimax_D2_originalClassic.csv  |  results/summary/E2_FSM_Expectimax_D2_originalClassic.csv
+===================================================================================================
+
+================================================================================================================================================
+ FINAL SESSION SUMMARY  Consolidated Experimental Results (Phase P3)
+================================================================================================================================================
+  Layout          | Agent ID                             |  Eps | Mean Reward +/- SE |     Win % (95% CI) | Revisit | Steps/W |   P95 DT |  Viol
+------------------------------------------------------------------------------------------------------------------------------------------------
+  smallClassic    | E2_FSM_Expectimax_D2                 |  100 |  1471.46 +/- 37.81 |      96.0% [90,98] |   10.1% |     106 |  26.13ms |     6
+  mediumClassic   | E2_FSM_Expectimax_D2                 |  100 |  1904.47 +/- 28.22 |      97.0% [92,99] |   14.5% |     176 |  29.58ms |    58
+  originalClassic | E2_FSM_Expectimax_D2                 |  100 |  2742.13 +/- 76.84 |      80.0% [71,87] |   46.5% |     927 |  81.63ms | 16567
+================================================================================================================================================
+

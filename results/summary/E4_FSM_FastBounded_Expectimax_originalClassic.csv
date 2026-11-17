@@ -1,0 +1,2 @@
+timestamp,git_hash,agent,layout,ghost_type,episodes,win_rate_pct,win_ci95_low,win_ci95_high,death_rate_pct,stall_rate_pct,reward_mean,reward_se,reward_median,steps_mean,steps_to_win_mean,steps_per_pellet_mean,revisit_ratio_mean,unique_ratio_mean,stall_steps_mean,dt_mean_ms,dt_p50_ms,dt_p95_ms,dt_p99_ms,dt_max_ms,total_violations,cpu_temp,throttled
+2026-11-15 14:12:09,unknown,E4_FSM_FastBounded_Expectimax,originalClassic,random,100,75.0,65.7,82.45,25.0,1.0,2683.24,89.15,2874.5,801.45,747.05,3.666,0.4516,0.3469,276.38,19.852,19.528,23.106,38.378,124.375,286,N/A,N/A

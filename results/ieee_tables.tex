@@ -1,44 +1,51 @@
 % ===========================================================================
 % AUTO-GENERATED IEEE BOOKTABS TABLE — COPY DIRECTLY INTO OVERLEAF
-% Required packages in preamble: \usepackage{booktabs, multirow, siunitx}
 % ===========================================================================
 \begin{table*}[t]
 \centering
-\caption{Quantitative Performance and Real-Time Compliance Across Stochastic Pac-Man Environments ($N=250$ Paired Episodes per Layout, Hard Budget $= 40.0$~ms/move).}
+\caption{Quantitative Performance, Oscillation Telemetry, and Real-Time Compliance Across Stochastic Pac-Man Environments.}
 \label{tab:main_benchmark_results}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{llccccccccc}
 \toprule
-\textbf{Layout} & \textbf{Agent Architecture} & $N$ & \textbf{Mean Reward $\pm$ SE} & \textbf{Median (IQR)} & \textbf{Win (\%)} & \textbf{Mean DT (ms)} & \textbf{P95 DT (ms)} & \textbf{Max DT (ms)} & \textbf{Viol. (\%)} & \textbf{Cohen's $d$} \\
+\textbf{Layout} & \textbf{Agent Architecture} & $N$ & \textbf{Mean Reward $\pm$ SE} & \textbf{Win (\%) [95\% CI]} & \textbf{Steps/Win} & \textbf{Revisit (\%)} & \textbf{Mean DT (ms)} & \textbf{P95 DT (ms)} & \textbf{Viol. (\%)} & \textbf{Cohen's $d$} \\
 \midrule
-\multirow{9}{*}{\texttt{smallClassic}} & B1: Random & 2 & -433.5 $\pm$ 25.5 & -434 (26) & 0.0\% & 0.00 & 0.02 & 0.04 & \textbf{0.00\%} & $-3.08$*** \\
- & B2: Greedy (1-Step) & 250 & -87.0 $\pm$ 27.1 & -248 (251) & 10.0\% & 0.11 & 0.22 & 2.88 & \textbf{0.00\%} & $-2.67$*** \\
- & B3: Reflex-BFS & 250 & 1348.7 $\pm$ 27.4 & 1488 (250) & 89.6\% & 0.17 & 0.30 & 33.20 & \textbf{0.00\%} & $-0.20$*** \\
- & B4: Behavior Tree & 250 & 784.8 $\pm$ 35.3 & 958 (241) & 75.6\% & 0.15 & 0.31 & 2.84 & \textbf{0.00\%} & $-1.04$*** \\
- & E1: Expectimax ($d=2$, No FSM) & 250 & 1398.1 $\pm$ 23.3 & 1512 (341) & 93.6\% & 4.49 & 15.97 & 39.90 & \textbf{0.00\%} & $-0.13$** \\
- & E2: Rule-FSM + Expectimax ($d=2$) & 250 & 1461.8 $\pm$ 24.4 & 1556 (382) & \textbf{94.8\%} & 4.83 & 16.79 & 64.81 & 0.00\% & Ref. \\
- & E3: Adaptive FSM-Expectimax (Ours) & 250 & 1458.3 $\pm$ 24.2 & 1552 (380) & 94.4\% & 20.16 & 21.84 & 23.91 & \textbf{0.00\%} & $-0.01$ \\
- & E4: Fast Topology-Bounded (Ours) & 250 & \textbf{1473.9 $\pm$ 24.1} & 1556 (372) & 94.4\% & 14.59 & 19.41 & 32.02 & \textbf{0.00\%} & $+0.03$ \\
- & E5: Async Multi-Core Edge (Ours) & 250 & 1393.5 $\pm$ 30.8 & 1548 (394) & 88.8\% & 3.52 & 5.10 & 13.20 & \textbf{0.00\%} & $-0.14$ \\
+\multirow{11}{*}{\texttt{smallClassic}} & B1: Random & 100 & -432.4 $\pm$ 6.6 & 0.0\% [0.0, 3.7] & --- & 46.2\% & 0.04 & 0.07 & \textbf{0.00\%} & $-5.52$*** \\
+ & B2: Greedy (1-Step) & 100 & -130.7 $\pm$ 38.3 & 8.0\% [4.1, 15.0] & 178 & 14.2\% & 0.48 & 0.67 & \textbf{0.00\%} & $-3.10$*** \\
+ & B3: Reflex-BFS & 100 & 1322.0 $\pm$ 43.5 & 90.0\% [82.6, 94.5] & 111 & 16.2\% & 0.70 & 1.02 & \textbf{0.00\%} & $-0.31$*** \\
+ & B4: Behavior Tree & 100 & 779.2 $\pm$ 57.9 & 75.0\% [65.7, 82.5] & 103 & 12.5\% & 0.62 & 1.06 & \textbf{0.00\%} & $-1.07$*** \\
+ & E1: Expectimax ($d=2$, No FSM) & 100 & 1392.5 $\pm$ 33.5 & 94.0\% [87.5, 97.2] & 116 & 13.5\% & 4.79 & 15.13 & 0.10\% & $-0.26$** \\
+ & E2: Rule-FSM + Expectimax ($d=2$) & 100 & 1471.5 $\pm$ 37.8 & 96.0\% [90.2, 98.4] & 106 & 10.1\% & 10.09 & 26.13 & 0.06\% & $-0.09$ \\
+ & E3: Adaptive FSM-Expectimax & 100 & 1484.1 $\pm$ 37.5 & 96.0\% [90.2, 98.4] & 109 & 11.0\% & 20.62 & 22.21 & 0.02\% & $-0.03$ \\
+ & E4: Fast Topology-Bounded & 100 & 1493.2 $\pm$ 34.9 & \textbf{97.0\% [91.5, 99.0]} & 106 & 10.2\% & 15.38 & 19.70 & 0.43\% & Ref. \\
+ & E5: Async Multi-Core (v0) & 100 & 1499.8 $\pm$ 35.4 & 92.0\% [85.0, 95.9] & 112 & 5.1\% & 4.11 & 12.38 & 0.08\% & $+0.01$ \\
+ & E6: Sync Topology-Bounded (Ours) & 100 & \textbf{1570.8 $\pm$ 29.9} & 95.0\% [88.8, 97.8] & 114 & 5.7\% & 17.44 & 23.71 & 0.12\% & $+0.16$* \\
+ & E7: Async Pondering + TT (Ours) & 100 & 1564.4 $\pm$ 32.8 & 93.0\% [86.3, 96.6] & 116 & 5.6\% & 6.16 & 10.37 & 0.08\% & $+0.16$* \\
 \midrule
-\multirow{9}{*}{\texttt{mediumClassic}} & B1: Random & 250 & -402.8 $\pm$ 5.3 & -423 (79) & 0.0\% & 0.00 & 0.01 & 1.18 & \textbf{0.00\%} & $-8.11$*** \\
- & B2: Greedy (1-Step) & 250 & 98.7 $\pm$ 31.1 & -2 (535) & 8.4\% & 0.13 & 0.26 & 7.54 & \textbf{0.00\%} & $-3.32$*** \\
- & B3: Reflex-BFS & 250 & 1612.4 $\pm$ 33.7 & 1730 (364) & 90.0\% & 0.21 & 0.40 & 24.08 & \textbf{0.00\%} & $-0.48$*** \\
- & B4: Behavior Tree & 250 & 1667.8 $\pm$ 30.7 & 1730 (242) & 89.2\% & 0.19 & 0.39 & 38.28 & \textbf{0.00\%} & $-0.41$*** \\
- & E1: Expectimax ($d=2$, No FSM) & 250 & 1694.1 $\pm$ 28.0 & 1823 (270) & 93.2\% & 4.24 & 14.72 & 73.73 & 0.02\% & $-0.41$*** \\
- & E2: Rule-FSM + Expectimax ($d=2$) & 250 & \textbf{1900.0 $\pm$ 17.0} & 1918 (222) & \textbf{96.4\%} & 4.49 & 15.32 & 51.40 & 0.02\% & Ref. \\
- & E3: Adaptive FSM-Expectimax (Ours) & 250 & 1880.2 $\pm$ 21.9 & 1924 (214) & \textbf{96.4\%} & 20.58 & 21.99 & 24.10 & \textbf{0.00\%} & $-0.05$ \\
- & E4: Fast Topology-Bounded (Ours) & 250 & 1878.7 $\pm$ 23.9 & 1923 (212) & 95.6\% & 18.05 & 19.90 & 40.73 & 0.00\% & $-0.05$ \\
- & E5: Async Multi-Core Edge (Ours) & 250 & 1828.2 $\pm$ 26.5 & 1921 (226) & 90.8\% & 3.04 & 5.08 & 16.98 & \textbf{0.00\%} & $-0.15$ \\
+\multirow{11}{*}{\texttt{mediumClassic}} & B1: Random & 100 & -400.8 $\pm$ 8.9 & 0.0\% [0.0, 3.7] & --- & 48.0\% & 0.04 & 0.06 & \textbf{0.00\%} & $-7.55$*** \\
+ & B2: Greedy (1-Step) & 100 & 100.6 $\pm$ 50.0 & 9.0\% [4.8, 16.2] & 378 & 18.7\% & 0.56 & 0.99 & \textbf{0.00\%} & $-2.94$*** \\
+ & B3: Reflex-BFS & 100 & 1642.4 $\pm$ 47.0 & 92.0\% [85.0, 95.9] & 238 & 32.9\% & 0.85 & 1.42 & \textbf{0.00\%} & $-0.48$*** \\
+ & B4: Behavior Tree & 100 & 1699.7 $\pm$ 43.1 & 91.0\% [83.8, 95.2] & 160 & 6.5\% & 0.73 & 1.32 & \textbf{0.00\%} & $-0.39$*** \\
+ & E1: Expectimax ($d=2$, No FSM) & 100 & 1718.0 $\pm$ 37.2 & 95.0\% [88.8, 97.8] & 246 & 25.1\% & 4.74 & 16.14 & 0.09\% & $-0.43$*** \\
+ & E2: Rule-FSM + Expectimax ($d=2$) & 100 & 1904.5 $\pm$ 28.2 & 97.0\% [91.5, 99.0] & 176 & 14.5\% & 9.97 & 29.58 & 0.33\% & $-0.04$ \\
+ & E3: Adaptive FSM-Expectimax & 100 & 1888.7 $\pm$ 34.3 & 94.0\% [87.5, 97.2] & 170 & 9.6\% & 21.15 & 22.69 & 0.01\% & $-0.09$ \\
+ & E4: Fast Topology-Bounded & 100 & 1920.2 $\pm$ 29.8 & 97.0\% [91.5, 99.0] & 184 & 9.3\% & 18.99 & 32.37 & 0.71\% & Ref. \\
+ & E5: Async Multi-Core (v0) & 100 & 1842.8 $\pm$ 34.1 & 93.0\% [86.3, 96.6] & 182 & 2.3\% & 3.36 & 9.94 & \textbf{0.00\%} & $-0.17$* \\
+ & E6: Sync Topology-Bounded (Ours) & 100 & \textbf{1972.3 $\pm$ 19.7} & \textbf{98.0\% [93.0, 99.4]} & 177 & 2.7\% & 17.95 & 23.54 & 0.05\% & $+0.15$ \\
+ & E7: Async Pondering + TT (Ours) & 100 & 1935.2 $\pm$ 28.1 & 96.0\% [90.2, 98.4] & 174 & 2.9\% & 5.22 & 10.06 & 0.02\% & $+0.04$ \\
 \midrule
-\multirow{5}{*}{\texttt{originalClassic}} & B1: Random & 250 & -407.6 $\pm$ 4.1 & -418 (76) & 0.0\% & 0.00 & 0.01 & 0.21 & \textbf{0.00\%} & --- \\
- & B2: Greedy (1-Step) & 250 & 273.0 $\pm$ 27.1 & 180 (662) & 0.0\% & 0.34 & 0.64 & 4.97 & \textbf{0.00\%} & --- \\
- & B3: Reflex-BFS & 250 & 1647.0 $\pm$ 72.5 & 1715 (1654) & 46.8\% & 0.55 & 1.12 & 57.19 & 0.00\% & --- \\
- & B4: Behavior Tree & 250 & \textbf{2773.1 $\pm$ 56.8} & 3044 (496) & \textbf{79.2\%} & 0.59 & 1.63 & 35.14 & \textbf{0.00\%} & --- \\
- & E1: Expectimax ($d=2$, No FSM) & 2 & 2161.5 $\pm$ 945.5 & 2162 (946) & 50.0\% & 15.22 & 43.88 & 369.77 & 5.59\% & --- \\
+\multirow{11}{*}{\texttt{originalClassic}} & B1: Random & 100 & -411.8 $\pm$ 6.5 & 0.0\% [0.0, 3.7] & --- & 48.1\% & 0.04 & 0.05 & \textbf{0.00\%} & $-3.51$*** \\
+ & B2: Greedy (1-Step) & 100 & 256.6 $\pm$ 44.1 & 0.0\% [0.0, 3.7] & --- & 20.8\% & 1.16 & 1.94 & \textbf{0.00\%} & $-2.34$*** \\
+ & B3: Reflex-BFS & 100 & 1741.1 $\pm$ 99.4 & 41.0\% [31.9, 50.8] & 1089 & 59.2\% & 1.73 & 2.73 & 0.00\% & $-0.75$*** \\
+ & B4: Behavior Tree & 100 & 2831.8 $\pm$ 85.8 & 82.0\% [73.3, 88.3] & 370 & 4.3\% & 1.78 & 4.35 & \textbf{0.00\%} & $+0.11$ \\
+ & E1: Expectimax ($d=2$, No FSM) & 100 & 1672.4 $\pm$ 104.7 & 47.0\% [37.5, 56.7] & 1251 & 59.6\% & 25.77 & 84.32 & 15.74\% & $-0.68$*** \\
+ & E2: Rule-FSM + Expectimax ($d=2$) & 100 & 2742.1 $\pm$ 76.8 & 80.0\% [71.1, 86.7] & 927 & 46.5\% & 28.78 & 81.63 & 18.29\% & $+0.05$ \\
+ & E3: Adaptive FSM-Expectimax & 100 & 2689.6 $\pm$ 76.0 & 74.0\% [64.6, 81.6] & 751 & 45.3\% & 22.65 & 26.08 & 0.11\% & $+0.01$ \\
+ & E4: Fast Topology-Bounded & 100 & 2683.2 $\pm$ 89.1 & 75.0\% [65.7, 82.5] & 747 & 45.2\% & 19.85 & 23.11 & 0.36\% & Ref. \\
+ & E5: Async Multi-Core (v0) & 100 & 2878.6 $\pm$ 85.0 & 77.0\% [67.8, 84.2] & 634 & 1.8\% & 3.05 & 9.18 & 0.03\% & $+0.15$ \\
+ & E6: Sync Topology-Bounded (Ours) & 100 & \textbf{3470.2 $\pm$ 50.4} & \textbf{94.0\% [87.5, 97.2]} & 484 & 1.8\% & 15.18 & 20.30 & 0.17\% & $+0.77$*** \\
+ & E7: Async Pondering + TT (Ours) & 100 & 3226.6 $\pm$ 64.6 & 88.0\% [80.2, 93.0] & 551 & 2.0\% & 5.14 & 9.47 & 0.15\% & $+0.50$*** \\
 \bottomrule
 \end{tabular}%
 }
-\vspace{1mm}
-\\ {\footnotesize Note: $* p < 0.05$,$** p < 0.01$, $*** p < 0.001$ via paired Wilcoxon signed-rank test against reference baseline \texttt{E2}.}
 \end{table*}
