@@ -1,6 +1,7 @@
 {
   "version": 1,
   "phase": "p8",
+  "description": "Evaluator/FSM weight record for the single unified evaluator E(s; w). Loaded by E6 (agents/sync_topology_expectimax.py) and E7 (agents/async_pondering_expectimax.py) through evaluator/tuned_weights.py. Extra keys here are documentation only; the loader reads 'vector' (preferred) or the named 'weights' mapping and ignores everything else.",
   "weights": {
     "w_f": 1.5,
     "w_n": 4.0,
@@ -25,6 +26,29 @@
     0.0,
     8.0
   ],
+  "parameter_docs": {
+    "w_f": "index 0 (W_FOOD_DIST): pull toward the nearest pellet, -w_f * D_food[pac]",
+    "w_n": "index 1 (W_FOOD_COUNT): pressure to finish, -w_n * num_food",
+    "w_c": "index 2 (W_CAP_DIST): capsule pull, active only when an active ghost is within cap_radius",
+    "w_cap": "index 3 (W_CAP_COUNT): value of capsules left on the board, -w_cap * num_capsules",
+    "ghost_k": "index 4 (W_GHOST_K): amplitude K of the smooth active-ghost potential K*exp(-d/tau), ~400 at d=1",
+    "ghost_tau": "index 5 (W_GHOST_TAU): decay length tau of that potential; must be > 0",
+    "w_s": "index 6 (W_SCARED): attraction to scared ghosts, sum over d_g < timer_eff of w_s/(d_g+1)",
+    "w_t": "index 7 (W_TRAP): penalty for standing in a dead-end pocket a ghost can seal",
+    "w_v": "index 8 (W_VORONOI): optional Voronoi safe-territory bonus; the only component allowed to be 0.0 by choice",
+    "cap_radius": "index 9 (W_CAP_RADIUS): ghost threat radius that activates the capsule-distance term; must be > 0"
+  },
+  "validation_rules": [
+    "exactly 10 finite entries",
+    "all components >= 0 except w_v which may be 0.0",
+    "ghost_tau > 0 and cap_radius > 0",
+    "either 'vector' or the complete named 'weights' mapping must be present"
+  ],
+  "seed_policy": {
+    "train_seeds_max": 199,
+    "test_seed_floor": 1000,
+    "note": "CMA-ES may only touch seeds 0..199; seeds >= 1000 are held out for reporting and are rejected by experiments/tune_cmaes.py::parse_seed_spec (SeedLeakageError)."
+  },
   "train_seeds": [
     0,
     199
@@ -32,5 +56,6 @@
   "objective": "winrate - alpha*(latency/budget) - beta*revisit_ratio",
   "metrics": {},
   "timestamp": "2026-11-16T06:49:03",
-  "note": "identity record (weights == DEFAULT_WEIGHTS); NOT yet tuned. Replace by running experiments/tune_cmaes.py."
+  "status": "identity",
+  "note": "Identity record (weights == DEFAULT_WEIGHTS); NOT tuned and NOT promoted. The single P8 CMA-ES run was a null result (delta J = +0.0005, 95% CI [-0.0016, +0.0025], p = 0.62), so shipping identity keeps default E6/E7 behaviour bit-identical to pre-P8. Regenerate with experiments/tune_cmaes.py; see config/README.md."
 }

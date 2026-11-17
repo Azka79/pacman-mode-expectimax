@@ -1,9 +1,54 @@
-# Core Scientific & Numerical Computing (Required)
-numpy>=1.26.0
-scipy>=1.11.0
+# =============================================================================
+# Pac-Man Topology-Bounded Expectimax -- Python dependencies
+# =============================================================================
+# Tested interpreter : Python 3.14.8 (Windows 11 x86-64, 4 logical cores)
+# Minimum supported  : Python 3.10  (Numba >= 0.60 requires 3.10+)
+#
+# Install everything required for benchmarking + the test suite with:
+#
+#     python -m pip install -r requirements.txt
+#
+# The project is pure Python + Numba; there is no compiled extension to build.
+# `berkeley_engine/` (the UC Berkeley CS188 Pac-Man engine) ships with the repo
+# and has no third-party requirements beyond the standard library + numpy.
+# =============================================================================
 
-# System & Process Affinity Management for Edge Deployment (E5 Multi-Core)
-psutil>=5.9.0
+# --- Core numerics (required) -------------------------------------------------
+# numpy  : flat state arrays, maze-distance LUTs, shared-memory views, all stats.
+# numba  : @njit kernels for engine/forward_model.py, engine/zobrist.py,
+#          evaluator/food_field.py, evaluator/unified_eval.py,
+#          inference/ghost_belief.py and the recursive Expectimax kernel in
+#          agents/sync_topology_expectimax.py. Without Numba the agents still
+#          import (the decorators degrade to no-ops) but run far slower, so it is
+#          a hard requirement for any reported latency number.
+numpy>=1.26
+numba>=0.60
 
-# Optional: Open-Source Semantic Router Baseline (B5 & L1)
-# Install manually when running Laya comparisons: pip install laya
+# scipy  : Wilcoxon signed-rank + Student-t quantiles in
+#          experiments/stat_analysis.py and experiments/p8_noise_study.py.
+#          Both modules guard the import, but paired significance tests and the
+#          paper tables require it.
+scipy>=1.11
+
+# --- Test suite (required to run `pytest tests -q`) ---------------------------
+pytest>=8.0
+
+# --- Optional, only needed for specific features ------------------------------
+# psutil  : CPU-affinity fallback in edge/cpu_affinity.py on non-Linux hosts
+#           (Linux uses os.sched_setaffinity from the stdlib). Pinning is a
+#           best-effort optimisation, never a correctness requirement.
+psutil>=5.9
+
+# --- Optional, install manually (NOT pulled in by `pip install -r`) -----------
+# cma     : the reference CMA-ES package. experiments/tune_cmaes.py ships a pure
+#           NumPy fallback (`_fallback_cma_es`) that is used automatically when
+#           `cma` is absent, so tuning works without it.
+#             pip install "cma>=3.3"
+#
+# laya    : open-source semantic router used only by the external baselines
+#           B5 / L1 (agents/laya_agent.py). Those agents are optional; the core
+#           E1-E7 catalog does not need them.
+#             pip install laya
+#
+# tkinter : GUI visualisation (`--gui`). Part of CPython on Windows/macOS; on
+#           Debian/Raspberry Pi OS install it with `sudo apt install python3-tk`.

@@ -1,5 +1,13 @@
-# .gitignore — workspace ini bukan repo git (lihat AGENTS.md §5), file ini disiapkan
-# agar repo tetap ramping bila suatu saat di-*track*.
+# .gitignore — file ini menjaga repo tetap ramping dan menyembunyikan dokumen
+# perencanaan internal dari publikasi.
+
+# --- Dokumen perencanaan internal (lokal saja) -------------------------------
+# Catatan kerja proyek: protokol audit, aturan domain, status fase P0-P9, dan
+# rencana perbaikan. Disimpan di workspace agar agen/pemilik dapat membacanya,
+# tetapi TIDAK dipush ke GitHub. Dokumentasi publik ada di README.md dan
+# config/README.md.
+AGENTS.md
+IMPROVEMENT_PLAN_4IRNer.md
 
 # --- Python bytecode & cache -------------------------------------------------
 __pycache__/
