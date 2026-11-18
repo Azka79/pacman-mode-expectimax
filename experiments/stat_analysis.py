@@ -38,6 +38,8 @@ AGENT_ORDER = [
     ("B3_Reflex_BFS", "B3: Reflex-BFS"),
     ("B4_BehaviorTree", "B4: Behavior Tree"),
     ("B5_Laya_DirectRouter", "B5: Laya Direct Router"),
+    ("B6_AlphaBeta", "B6: Alpha--Beta (ID)"),
+    ("B7_MCTS_UCT", "B7: UCT-MCTS"),
     ("E1_Expectimax_D2_NoFSM", "E1: Expectimax ($d=2$, No FSM)"),
     ("L1_Laya_ModeRouter_ExpectimaxD2", "L1: Laya-FSM + Expectimax ($d=2$)"),
     ("E2_FSM_Expectimax_D2", "E2: Rule-FSM + Expectimax ($d=2$)"),

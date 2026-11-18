@@ -484,3 +484,110 @@ def step_ghost_in_place(s: FlatState, g_idx: int, action_idx: int) -> None:
         s.ghost_start_dir,
         s.layout.idx_to_coord,
     )
+
+
+# ---------------------------------------------------------------------------
+# Deterministic RNG for classical rollouts (B7 MCTS)
+# ---------------------------------------------------------------------------
+# The rollout policy of a real-time MCTS baseline must be reproducible, otherwise
+# `--budget-mode nodes` cannot produce an identical decision trace (P5 gate). A
+# fresh per-move numpy RandomState is *not* safe: the global numpy seed is re-seeded
+# per episode, but the number of draws depends on the tree shape, so any search
+# change silently changes the stream. This xorshift64* generator is seeded from the
+# root state instead, keeping the trace a pure function of the decision state.
+
+
+@njit(cache=True)
+def njit_rand_next(state: np.ndarray) -> np.uint64:
+    """xorshift64 step in place; returns the new 64-bit value (state[0] updated)."""
+    x = state[0]
+    x ^= x << np.uint64(13)
+    x ^= x >> np.uint64(7)
+    x ^= x << np.uint64(17)
+    state[0] = x
+    return x
+
+
+@njit(cache=True)
+def njit_rand_below(state: np.ndarray, n: int) -> int:
+    """Uniform integer in [0, n) from the xorshift64 state (n must be > 0)."""
+    r = njit_rand_next(state)
+    return int(r >> np.uint64(33)) % n
+
+
+@njit(cache=True)
+def _njit_step_ghosts_random(
+    pac_cell: int,
+    score: int,
+    win: int,
+    lose: int,
+    ghost_x2: np.ndarray,
+    ghost_y2: np.ndarray,
+    ghost_dir: np.ndarray,
+    ghost_scared: np.ndarray,
+    ghost_start_x2: np.ndarray,
+    ghost_start_y2: np.ndarray,
+    ghost_start_dir: np.ndarray,
+    num_ghosts: int,
+    cell_to_idx: np.ndarray,
+    nbr: np.ndarray,
+    idx_to_coord: np.ndarray,
+    rng_state: np.ndarray,
+) -> tuple[int, int, int]:
+    """Advances all ghosts with uniformly random legal CS188 actions (rollout policy)."""
+    for g_idx in range(num_ghosts):
+        g_legal = _njit_legal_ghost(
+            int(ghost_x2[g_idx]),
+            int(ghost_y2[g_idx]),
+            int(ghost_dir[g_idx]),
+            cell_to_idx,
+            nbr,
+        )
+        if len(g_legal) == 0:
+            continue
+        act = int(g_legal[njit_rand_below(rng_state, len(g_legal))])
+        score, win, lose = _njit_step_ghost(
+            g_idx,
+            act,
+            pac_cell,
+            score,
+            win,
+            lose,
+            ghost_x2,
+            ghost_y2,
+            ghost_dir,
+            ghost_scared,
+            ghost_start_x2,
+            ghost_start_y2,
+            ghost_start_dir,
+            idx_to_coord,
+        )
+        if win == 1 or lose == 1:
+            break
+    return score, win, lose
+
+
+def step_ghosts_random(s: FlatState, rng_state: np.ndarray) -> None:
+    """Rollout helper: moves every ghost with a uniformly random legal action in place.
+
+    `rng_state` is a length-1 uint64 array (see `njit_rand_next`) so the sequence is
+    reproducible across processes and independent of numpy/global RNG draws.
+    """
+    s.score, s.win, s.lose = _njit_step_ghosts_random(
+        s.pac_cell,
+        s.score,
+        s.win,
+        s.lose,
+        s.ghost_x2,
+        s.ghost_y2,
+        s.ghost_dir,
+        s.ghost_scared,
+        s.ghost_start_x2,
+        s.ghost_start_y2,
+        s.ghost_start_dir,
+        s.num_ghosts,
+        s.layout.cell_to_idx,
+        s.layout.nbr,
+        s.layout.idx_to_coord,
+        rng_state,
+    )

@@ -42,6 +42,7 @@ from agents.baselines import RandomAgent, GreedyAgent, ReflexAgent, BehaviorTree
 from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
 from agents.adaptive_expectimax import E3AdaptiveExpectimaxAgent, E4FastBoundedExpectimaxAgent
 from agents.sync_topology_expectimax import E6SyncTopologyExpectimaxAgent
+from agents.classical_search import B6AlphaBetaAgent, B7MCTSRealTimeAgent
 
 AVAILABLE_LAYOUTS = [
     "smallClassic",
@@ -590,6 +591,32 @@ def get_agent_catalog(
                 weights_path=weights_path,
             ),
         },
+        # ------------------------------------------------------------------
+        # B6/B7: classical real-time search baselines (paper limitation vi).
+        # Same flat forward model + UnifiedEvaluator + E6 budget as E6/E7, but no
+        # FSM / guard / horizon / inference, so the comparison isolates the search
+        # algorithm rather than the contributions under test.
+        # ------------------------------------------------------------------
+        "B6": {
+            "id": "B6_AlphaBeta",
+            "category": "Classical Real-Time Baseline",
+            "role": "Real-Time Search Baseline — Iterative-Deepening Alpha-Beta Pruning",
+            "fsm": "None (search-algorithm baseline by design)",
+            "evaluator": "UnifiedEvaluator (frozen default weight vector)",
+            "search": "Numba @njit Alpha-Beta Minimax (Pac-Man max, joint ghost min; d <= 8, iterative deepening)",
+            "budget": f"22.0 ms / 8,500 nodes strict full-depth commit (budget-mode={budget_mode})",
+            "factory": lambda: B6AlphaBetaAgent(budget_mode=budget_mode),
+        },
+        "B7": {
+            "id": "B7_MCTS_UCT",
+            "category": "Classical Real-Time Baseline",
+            "role": "Real-Time Search Baseline — UCT Monte Carlo Tree Search (c = 1.414)",
+            "fsm": "None (search-algorithm baseline by design)",
+            "evaluator": "UnifiedEvaluator at rollout truncation",
+            "search": "UCT tree (Pac-Man max / per-ghost min) + fast random rollouts (step_pacman_in_place + step_ghosts_random)",
+            "budget": f"22.0 ms / 8,500 nodes strict full-depth commit (budget-mode={budget_mode})",
+            "factory": lambda: B7MCTSRealTimeAgent(budget_mode=budget_mode),
+        },
     }
 
     try:
@@ -635,6 +662,7 @@ def load_berkeley_layout(layout_name: str):
 
 CATEGORY_COLORS = {
     "Classical Baseline": "yellow",
+    "Classical Real-Time Baseline": "yellow",
     "Expectimax Ablation": "blue",
     "Main Contribution": "green",
     "Main Edge Contribution": "green",
@@ -684,7 +712,7 @@ def print_session_header(args, catalog: dict):
 
 def print_agent_catalog_table(catalog: dict):
     widths = (4, 32, 22)
-    order = ["B1", "B2", "B3", "B4", "B5", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "L1"]
+    order = ["B1", "B2", "B3", "B4", "B5", "B6", "B7", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "L1"]
     rows = [(k, catalog[k]) for k in order if k in catalog]
     mech_width = max([len("Search / Decision Mechanism")] + [len(m["search"]) for _, m in rows])
     table_width = 2 + sum(widths) + 3 * len(widths) + mech_width

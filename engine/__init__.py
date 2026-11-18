@@ -9,6 +9,9 @@ from engine.forward_model import (
     legal_ghost_actions,
     step_pacman_in_place,
     step_ghost_in_place,
+    step_ghosts_random,
+    njit_rand_next,
+    njit_rand_below,
     clone_flat_state,
 )
 
@@ -23,5 +26,8 @@ __all__ = [
     "legal_ghost_actions",
     "step_pacman_in_place",
     "step_ghost_in_place",
+    "step_ghosts_random",
+    "njit_rand_next",
+    "njit_rand_below",
     "clone_flat_state",
 ]
