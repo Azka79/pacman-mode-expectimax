@@ -41,3 +41,4 @@ results/**/archive_*/
 _tmp_*
 *.tmp
 .vscode/
+.env
