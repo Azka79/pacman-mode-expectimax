@@ -282,6 +282,7 @@ class AsyncDecisionRouter:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"router-{name}")
         self._episode_id = 0
         self._in_flight = False
+        self._pending_future = None
 
         self._current_weights = self.mode_weights["collect"].copy()
         self._target_weights = self.mode_weights["collect"].copy()
@@ -297,7 +298,17 @@ class AsyncDecisionRouter:
     def reset(self) -> None:
         """Reset status per-episode tanpa memuat ulang model backend."""
         with self._lock:
+            pending = self._pending_future
+            self._pending_future = None
+        if pending is not None:
+            try:
+                pending.result(timeout=10.0)
+            except Exception:
+                pass
+        with self._lock:
             self._episode_id += 1
+            self._in_flight = False
+            self._pending_future = None
             self._current_weights = self.mode_weights["collect"].copy()
             self._target_weights = self.mode_weights["collect"].copy()
             self._current_mode = "collect"
@@ -381,7 +392,7 @@ class AsyncDecisionRouter:
                 self._last_trigger_tick = ctx.tick
                 ep_id = self._episode_id
                 state_text = format_state_text(ctx)
-                self._executor.submit(
+                self._pending_future = self._executor.submit(
                     self._run_background_call, ep_id, ctx.tick, trigger_reason, state_text
                 )
 

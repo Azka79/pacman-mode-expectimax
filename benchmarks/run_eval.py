@@ -19,6 +19,7 @@ import json
 import random
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -271,6 +272,7 @@ def run_single_episode(
     telemetry = agent.get_episode_telemetry()
     p_dir_final = agent.get_belief_vector()
     belief_acc = compute_belief_accuracy(p_dir_final, ghost_labels)
+    mode_counts = dict(Counter(agent.mode_history))
 
     return {
         "seed": seed,
@@ -288,6 +290,8 @@ def run_single_episode(
         "max_dt_ms": round(float(np.max(dt)), 3) if dt else 0.0,
         "violation_pct": round(violation_pct, 3),
         "mean_depth": round(float(np.mean(wrapper.depths)), 2) if wrapper.depths else 0.0,
+        "mode_counts": mode_counts,
+        "router_calls": telemetry["router_stats"].get("calls", []),
         "mean_nodes": round(float(np.mean(wrapper.nodes_list)), 1) if wrapper.nodes_list else 0.0,
         "mean_router_ms": telemetry["mean_router_ms"],
         "mean_search_ms": telemetry["mean_search_ms"],
@@ -357,6 +361,7 @@ def main() -> None:
     parser.add_argument("--cooldown-ticks", type=int, default=8)
     parser.add_argument("--periodic-ticks", type=int, default=25)
     parser.add_argument("--out", default="", help="Path file .jsonl untuk simpan hasil + auto-resume.")
+    parser.add_argument("--verbose-calls", action="store_true", help="Cetak tiap panggilan router per episode.")
     parser.add_argument("--gui", action="store_true")
     args = parser.parse_args()
 
@@ -418,9 +423,18 @@ def main() -> None:
                 f"revisit={rec['revisit_pct']:5.1f}% | "
                 f"dt={rec['mean_dt_ms']:5.2f}ms (p95={rec['p95_dt_ms']:5.2f}ms) | "
                 f"viol={rec['violation_pct']:4.1f}% | "
+                f"d={rec['mean_depth']:4.1f} | modes={rec['mode_counts']} | "
                 f"belief={rec['belief_acc_pct']:5.1f}% | calls={rec['api_calls']:2d}",
                 flush=True,
             )
+            if args.verbose_calls:
+                for c in rec["router_calls"]:
+                    print(
+                        f"      tick={c.get('tick')} reason={c.get('reason')} "
+                        f"choice={c.get('choice')} p={c.get('probabilities')} "
+                        f"lat={c.get('latency_ms')}ms err={c.get('error')}",
+                        flush=True,
+                    )
 
         # Muat seluruh rekaman (termasuk dari sesi sebelumnya bila resume) untuk ringkasan.
         # Tanpa --out, ringkas rekaman sesi ini (session_records) agar tetap tercetak.
