@@ -25,6 +25,7 @@ def create_router(
     laya_threads: int = 2,
     api_key: Optional[str] = None,
     api_timeout_s: float = 8.0,
+    targets: Optional[dict] = None,
 ) -> BaseTacticalRouter:
     key = router_type.strip().lower()
 
@@ -34,6 +35,7 @@ def create_router(
             beta=beta,
             min_dwell=min_dwell,
             use_hysteresis=use_hysteresis,
+            targets=targets,
         )
 
     if key == "laya":

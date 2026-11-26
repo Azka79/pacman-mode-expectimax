@@ -38,6 +38,9 @@ import textDisplay  # noqa: E402
 
 from agents.modular_tb_agent import ModularTBExpectimaxAgent  # noqa: E402
 from envs.ghost_factory import VALID_GHOST_MODES, make_ghosts  # noqa: E402
+from evaluator.tuned_weights import resolve_tuned_targets  # noqa: E402
+from evaluator.unified_eval import make_default_weights  # noqa: E402
+from fsm.mode_fsm_v2 import MODE_TARGET_WEIGHTS, TacticalMode  # noqa: E402
 from routers.decision_routers import LayaBackend  # noqa: E402
 from routers.registry import VALID_ROUTERS, create_router  # noqa: E402
 
@@ -160,6 +163,49 @@ class RealTimeTimedWrapper:
         if dt_ms > self.deadline_ms:
             self.violations += 1
         return action
+
+
+# Nama komponen vektor bobot, urut sesuai make_default_weights()/UnifiedEvaluator.
+_WEIGHT_KEYS = (
+    "w_f", "w_n", "w_c", "w_cap", "ghost_k", "ghost_tau", "w_s", "w_t", "w_v", "cap_radius",
+)
+
+# Override per-mode di atas MODE_TARGET_WEIGHTS; hanya komponen yang disebut yang diganti.
+TUNING_PRESETS: Dict[str, Dict[int, Dict[str, float]]] = {
+    "none": {},
+    # L2: penalti kantong buntu (trap) lebih keras saat kabur, ghost decay lebih landai
+    "l2_evade_trap": {
+        int(TacticalMode.FLEE_GHOST): {"w_t": 340.0, "ghost_tau": 1.30},
+    },
+    # L2: bonus teritori aman Voronoi dinyalakan (default: hanya evade yang > 0)
+    "l2_voronoi": {
+        int(TacticalMode.EAT_PELLETS): {"w_v": 0.15},
+        int(TacticalMode.FLEE_GHOST): {"w_v": 0.9},
+        int(TacticalMode.RAID_POWER): {"w_v": 0.2},
+    },
+}
+
+
+def build_mode_targets(preset: str, weights_path: str = "") -> Dict[int, np.ndarray]:
+    """Target bobot per-mode FSM: MODE_TARGET_WEIGHTS, atau hasil tuning bila --weights-path diisi."""
+    targets = None
+    if weights_path:
+        _, targets = resolve_tuned_targets(weights_path)
+    if not targets:
+        targets = {
+            int(m): np.array(v, dtype=np.float64) for m, v in MODE_TARGET_WEIGHTS.items()
+        }
+
+    overrides = TUNING_PRESETS[preset]
+    if not overrides:
+        return targets
+
+    out: Dict[int, np.ndarray] = {}
+    for mode, vec in targets.items():
+        vals = dict(zip(_WEIGHT_KEYS, (float(x) for x in vec)))
+        vals.update(overrides.get(mode, {}))
+        out[mode] = make_default_weights(**vals)
+    return out
 
 
 def parse_seeds(spec: str) -> List[int]:
@@ -376,6 +422,13 @@ def main() -> None:
     parser.add_argument("--laya-threads", type=int, default=2)
     parser.add_argument("--cooldown-ticks", type=int, default=8)
     parser.add_argument("--periodic-ticks", type=int, default=25)
+    parser.add_argument(
+        "--tuning-preset",
+        choices=list(TUNING_PRESETS),
+        default="none",
+        help="Override bobot per-mode di atas MODE_TARGET_WEIGHTS.",
+    )
+    parser.add_argument("--weights-path", default="", help="JSON record bobot hasil tuning (opsional).")
     parser.add_argument("--out", default="", help="Path file .jsonl untuk simpan hasil + auto-resume.")
     parser.add_argument("--verbose-calls", action="store_true", help="Cetak tiap panggilan router per episode.")
     parser.add_argument("--gui", action="store_true")
@@ -401,6 +454,7 @@ def main() -> None:
         min_cooldown_ticks=args.cooldown_ticks,
         periodic_ticks=args.periodic_ticks,
         laya_threads=args.laya_threads,
+        targets=build_mode_targets(args.tuning_preset, args.weights_path),
     )
     ablate = ("no_inference",) if args.no_inference else ()
     agent = ModularTBExpectimaxAgent(
@@ -431,6 +485,7 @@ def main() -> None:
                     "use_probabilities": args.use_probabilities,
                     "search_deadline_ms": args.search_deadline_ms,
                     "max_nodes": args.max_nodes,
+                    "tuning_preset": args.tuning_preset,
                 },
             )
             if out_path is not None:
