@@ -186,3 +186,23 @@ class BaseTacticalRouter(Protocol):
     def close(self) -> None:
         """Membersihkan resource/thread saat program selesai."""
         ...
+
+@dataclass(frozen=True, slots=True)
+class RouterContext:
+    """Snapshot kondisi game per tick (immutable agar aman dikirim ke background thread)."""
+
+    tick: int
+    score: float
+    food_remaining: int
+    nearest_food_dist: float
+    capsules_remaining: int
+    nearest_capsule_dist: float
+    min_active_ghost_dist: float
+    min_scared_ghost_dist: float
+    max_scared_timer: int
+    active_ghost_dists: Tuple[float, ...] = ()
+    active_ghost_p_dir: Tuple[float, ...] = ()
+    scared_ghost_dists: Tuple[float, ...] = ()
+    revisit_ratio: float = 0.0
+    in_deadend: bool = False
+    raw_state: object = None  # Opsional: menyimpan FlatState untuk router lokal seperti TB-FSM
