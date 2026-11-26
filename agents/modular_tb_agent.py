@@ -219,13 +219,14 @@ class ModularTBExpectimaxAgent(E6SyncTopologyExpectimaxAgent):
         self.p_dir_vec = np.ascontiguousarray(self.belief.vector(), dtype=np.float64)
 
         legal_idx = legal_pacman_actions(root_flat, include_stop=False)
-        if not legal_idx:
+        if len(legal_idx) == 0:
             self._tick += 1
             return "Stop"
 
         safe_actions, _ = self.guard.filter_safe_actions(root_flat, legal_idx)
-        if not safe_actions:
+        if len(safe_actions) == 0:
             safe_actions = legal_idx
+        safe_actions = [int(a) for a in safe_actions]
 
         # Panggil Tactical Policy Router (selalu non-blocking)
         t_r0 = time.perf_counter()
