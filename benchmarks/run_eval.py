@@ -41,6 +41,12 @@ from routers.decision_routers import LayaBackend  # noqa: E402
 from routers.registry import VALID_ROUTERS, create_router  # noqa: E402
 
 
+def load_layout(name: str):
+    """Load `<name>.lay` langsung dari berkeley_engine/layouts/ via cs188 tryToLoad."""
+    filename = name if name.endswith(".lay") else name + ".lay"
+    return cs188_layout.tryToLoad(str(BERKELEY_DIR / "layouts" / filename))
+
+
 def _compute_revisit_ratio(positions: List[Tuple[int, int]]) -> float:
     """
     Menggunakan compute_trajectory_metrics dari experiments/runner.py jika tersedia
@@ -354,7 +360,7 @@ def main() -> None:
     parser.add_argument("--gui", action="store_true")
     args = parser.parse_args()
 
-    lay = cs188_layout.getLayout(args.layout)
+    lay = load_layout(args.layout)
     if lay is None:
         raise SystemExit(f"Layout '{args.layout}' tidak ditemukan di berkeley_engine/layouts/.")
 
@@ -387,6 +393,7 @@ def main() -> None:
         if pending_seeds:
             warmup_system(lay, agent, router)
 
+        session_records: List[dict] = []
         for idx, seed in enumerate(pending_seeds, start=1):
             rec = run_single_episode(
                 seed=seed,
@@ -402,6 +409,7 @@ def main() -> None:
             if out_path is not None:
                 with out_path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(rec) + "\n")
+            session_records.append(rec)
 
             status = "WIN " if rec["win"] else ("STAL" if rec["stalled"] else "LOSE")
             print(
@@ -414,19 +422,18 @@ def main() -> None:
                 flush=True,
             )
 
-        # Muat seluruh rekaman (termasuk dari sesi sebelumnya bila resume) untuk ringkasan
-        all_records: List[dict] = []
+        # Muat seluruh rekaman (termasuk dari sesi sebelumnya bila resume) untuk ringkasan.
+        # Tanpa --out, ringkas rekaman sesi ini (session_records) agar tetap tercetak.
+        all_records: List[dict] = list(session_records)
         if out_path is not None and out_path.exists():
-            for line in out_path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line:
-                    all_records.append(json.loads(line))
-            # Filter hanya seed yang diminta
             seed_set = set(seeds)
+            all_records = [
+                json.loads(line)
+                for line in out_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
             all_records = [r for r in all_records if int(r.get("seed", -1)) in seed_set]
-            print_summary(all_records, args)
-        elif not pending_seeds:
-            print("Semua seed sudah selesai sebelumnya.")
+        print_summary(all_records, args)
     finally:
         router.close()
 
