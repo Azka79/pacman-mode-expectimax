@@ -1,13 +1,9 @@
 """
 Skrip tes mandiri untuk mengukur kecepatan (ms), pemakaian RAM (MB),
 dan melihat bentuk respons asli dari:
-1. laya (lokal, dengan preload=False agar hemat RAM di Pi 5)
-2. typesafe/jev-1.14 (OpenRouter)
-3. google/gemini-decision-1 (OpenRouter)
-
-Contoh pemakaian:
-  python benchmarks/test_routers.py --target cloud
-  python benchmarks/test_routers.py --target laya --threads 2
+1. laya (lokal, preload=False agar hemat RAM di Pi 5)
+2. typesafe/jev-1.14 (OpenRouter /api/alpha/decisions)
+3. google/gemini-decision-1 (OpenRouter /api/alpha/decisions)
 """
 
 import argparse
@@ -20,7 +16,6 @@ from pathlib import Path
 
 
 def get_rss_mb() -> float:
-    """Membaca pemakaian RAM proses saat ini (MB) di Linux/Raspberry Pi tanpa library tambahan."""
     status_path = Path("/proc/self/status")
     if status_path.exists():
         for line in status_path.read_text(encoding="utf-8", errors="ignore").splitlines():
@@ -38,7 +33,6 @@ def log(msg: str) -> None:
 
 
 def load_env_key(key_name: str = "OPENROUTER_API_KEY") -> str:
-    """Membaca API key dari environment variable atau file .env di root repo."""
     if os.environ.get(key_name):
         return os.environ[key_name].strip()
 
@@ -54,36 +48,45 @@ def load_env_key(key_name: str = "OPENROUTER_API_KEY") -> str:
     return ""
 
 
+# Teks dibuat faktual tanpa kalimat negasi ("No dangerous...") agar tidak mengecoh model
 TEST_SCENARIOS = [
     {
-        "name": "Skenario 1: Ghost pengejar sangat dekat, kapsul terjangkau",
+        "name": "Skenario 1: Ghost pengejar dekat, kapsul terjangkau",
         "body": (
-            "Nearest active ghost is 3 steps away (estimated DirectionalGhost, prob 0.88). "
-            "Second active ghost is 9 steps away (estimated RandomGhost, prob 0.72). "
-            "No scared ghosts. Nearest power capsule is 4 steps away. "
-            "45 food pellets remaining. Revisit ratio is low (0.03)."
+            "Active pursuing ghost at distance 3 (DirectionalGhost prob 0.88). "
+            "Second active ghost at distance 9 (RandomGhost prob 0.72). "
+            "Scared ghosts: 0. Nearest power capsule at distance 4. "
+            "Remaining food: 45. Revisit ratio: 0.03."
         ),
     },
     {
-        "name": "Skenario 2: Ghost sedang takut (scared), aman untuk mengejar",
+        "name": "Skenario 2: Semua ghost sedang takut (scared), aman untuk mengejar",
         "body": (
-            "No active dangerous ghosts nearby. "
-            "Two scared ghosts are 4 and 6 steps away with 22 ticks remaining on scared timer. "
-            "30 food pellets remaining. Revisit ratio is 0.05."
+            "Active ghosts: 0. All ghosts are vulnerable and edible. "
+            "Nearest scared ghost at distance 4 with 22 ticks left on scared timer. "
+            "Second scared ghost at distance 6. "
+            "Remaining food: 30. Revisit ratio: 0.05."
         ),
     },
 ]
 
 TACTICAL_CHOICES = {
-    "collect": "Ghost is far or safe; focus on eating food pellets efficiently",
-    "evade": "Active ghost is dangerously close; prioritize survival and distance",
-    "hunt": "Ghosts are scared with enough timer left; actively chase scared ghosts",
-    "capsule": "Active ghost is close and a power capsule is reachable to turn the tide",
+    "collect": "Area is safe; prioritize eating food pellets efficiently",
+    "evade": "Active ghost is close and threatening; prioritize survival and distance",
+    "hunt": "Ghosts are scared and edible with timer left; chase scared ghosts for bonus points",
+    "capsule": "Active ghost is close and a power capsule is nearby to turn ghosts scared",
+}
+
+QUESTIONS = {
+    "tactical_mode": {
+        "type": "choice",
+        "instructions": "Which tactical strategy should Pac-Man prioritize right now?",
+        "criteria": TACTICAL_CHOICES,
+    }
 }
 
 
 def configure_cpu_threads(num_threads: int) -> None:
-    """Membatasi thread BLAS/OpenMP/PyTorch agar CPU Raspberry Pi 5 tidak terkunci."""
     val = str(max(1, num_threads))
     for var in (
         "OMP_NUM_THREADS",
@@ -101,12 +104,10 @@ def test_laya(preload: bool, num_threads: int) -> None:
     print("=" * 60, flush=True)
 
     configure_cpu_threads(num_threads)
-
     try:
         import torch
 
         torch.set_num_threads(max(1, num_threads))
-        log(f"PyTorch terdeteksi; torch.set_num_threads({num_threads}) aktif.")
     except Exception:
         pass
 
@@ -116,28 +117,15 @@ def test_laya(preload: bool, num_threads: int) -> None:
         log("[SKIP] Paket 'laya' belum terinstal di environment Python ini.")
         return
 
-    log("Menginisialisasi Router...")
-    t0 = time.perf_counter()
     router = Router(preload=preload)
-    log(f"Selesai inisialisasi Router: {(time.perf_counter() - t0) * 1000.0:.2f} ms")
-
-    questions = {
-        "tactical_mode": {
-            "type": "choice",
-            "instructions": "Which tactical strategy should Pac-Man prioritize right now?",
-            "criteria": TACTICAL_CHOICES,
-        }
-    }
-
-    log("Menjalankan panggilan pertama (lazy-load model 'choice' + warmup)...")
     t_warm = time.perf_counter()
-    warm_res = router.predict({"body": TEST_SCENARIOS[0]["body"]}, questions)
-    log(f"Warmup selesai: {(time.perf_counter() - t_warm) * 1000.0:.2f} ms | Output: {warm_res}")
+    _ = router.predict({"body": TEST_SCENARIOS[0]["body"]}, QUESTIONS)
+    log(f"Warmup selesai: {(time.perf_counter() - t_warm) * 1000.0:.2f} ms")
 
     for sc in TEST_SCENARIOS:
         log(f"--- {sc['name']} ---")
         t1 = time.perf_counter()
-        result = router.predict({"body": sc["body"]}, questions)
+        result = router.predict({"body": sc["body"]}, QUESTIONS)
         dt_ms = (time.perf_counter() - t1) * 1000.0
         log(f"Latensi : {dt_ms:.2f} ms")
         log(f"Output  : {result}")
@@ -177,71 +165,25 @@ def test_openrouter_model(model_id: str, api_key: str) -> None:
         log("[ERROR] OPENROUTER_API_KEY tidak ditemukan di environment atau file .env.")
         return
 
-    criteria_lines = "\n".join(f"- {k}: {v}" for k, v in TACTICAL_CHOICES.items())
-
     for sc in TEST_SCENARIOS:
         log(f"--- {sc['name']} ---")
-
-        decisions_payload = {
+        payload = {
             "model": model_id,
-            "input": (
-                f"Pac-Man State: {sc['body']}\n"
-                f"Criteria:\n{criteria_lines}\n"
-                "Choose the best tactical mode."
-            ),
-            "choices": list(TACTICAL_CHOICES.keys()),
+            "state": {"body": sc["body"]},
+            "questions": QUESTIONS,
         }
         status, dt_ms, body = _post_json(
-            "https://openrouter.ai/api/alpha/decisions", api_key, decisions_payload
+            "https://openrouter.ai/api/alpha/decisions", api_key, payload
         )
         log(f"[POST /api/alpha/decisions] HTTP {status} | {dt_ms:.2f} ms")
-        print(f"Raw response: {body[:600]}", flush=True)
-
-        if status != 200:
-            chat_payload = {
-                "model": model_id,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are a Pac-Man tactical router. Reply with ONLY one word "
-                            "from: collect, evade, hunt, capsule."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": f"State: {sc['body']}\nCriteria:\n{criteria_lines}",
-                    },
-                ],
-                "max_tokens": 16,
-                "temperature": 0.0,
-            }
-            c_status, c_ms, c_body = _post_json(
-                "https://openrouter.ai/api/v1/chat/completions", api_key, chat_payload
-            )
-            log(f"[Fallback /api/v1/chat/completions] HTTP {c_status} | {c_ms:.2f} ms")
-            print(f"Raw response: {c_body[:600]}", flush=True)
+        print(f"Full response:\n{body}", flush=True)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Smoke test router lokal (laya) dan cloud (OpenRouter).")
-    parser.add_argument(
-        "--target",
-        choices=["cloud", "laya", "all"],
-        default="cloud",
-        help="Pilih target tes: 'cloud' (aman & cepat), 'laya' (lokal), atau 'all'.",
-    )
-    parser.add_argument(
-        "--preload",
-        action="store_true",
-        help="Aktifkan Router(preload=True) pada laya (berat di RAM Pi 5).",
-    )
-    parser.add_argument(
-        "--threads",
-        type=int,
-        default=2,
-        help="Batas thread CPU untuk inferensi lokal laya di Pi 5 (default: 2).",
-    )
+    parser.add_argument("--target", choices=["cloud", "laya", "all"], default="cloud")
+    parser.add_argument("--preload", action="store_true")
+    parser.add_argument("--threads", type=int, default=2)
     args = parser.parse_args()
 
     api_key = load_env_key("OPENROUTER_API_KEY")
