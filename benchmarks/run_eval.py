@@ -232,6 +232,7 @@ def run_single_episode(
     stall_limit: int,
     pace_realtime: bool,
     use_gui: bool,
+    meta: Optional[dict] = None,
 ) -> dict:
     gc.collect()
     random.seed(seed)
@@ -302,6 +303,7 @@ def run_single_episode(
         "api_errors": telemetry["router_stats"].get("error_count", 0),
         "mean_api_ms": telemetry["router_stats"].get("mean_api_ms", 0.0),
         "cost_usd": telemetry["router_stats"].get("total_cost_usd", 0.0),
+        **(meta or {}),
     }
 
 
@@ -321,7 +323,20 @@ def print_summary(records: List[dict], args) -> None:
     mean_viol = float(np.mean([r["violation_pct"] for r in records]))
     mean_belief = float(np.mean([r["belief_acc_pct"] for r in records]))
     mean_calls = float(np.mean([r["api_calls"] for r in records]))
-    mean_api_ms = float(np.mean([r["mean_api_ms"] for r in records]))
+    ok_latencies = [
+        float(c["latency_ms"])
+        for r in records
+        for c in r.get("router_calls", [])
+        if c.get("ok") and c.get("latency_ms") is not None
+    ]
+    if ok_latencies:
+        mean_api_ms = float(np.mean(ok_latencies))
+        p95_api_ms = float(np.percentile(ok_latencies, 95))
+    else:
+        fallback = [float(r["mean_api_ms"]) for r in records if r.get("api_calls", 0) > 0]
+        mean_api_ms = float(np.mean(fallback)) if fallback else 0.0
+        p95_api_ms = 0.0
+    total_api_errors = sum(int(r.get("api_errors", 0)) for r in records)
     total_cost = sum(float(r["cost_usd"]) for r in records)
 
     print("\n" + "=" * 72)
@@ -338,6 +353,7 @@ def print_summary(records: List[dict], args) -> None:
     print(f"  Belief Accuracy    : {mean_belief:6.1f}%")
     print(
         f"  Router Calls/Ep    : {mean_calls:6.1f} | Mean API: {mean_api_ms:.1f} ms | "
+        f"P95 API: {p95_api_ms:.1f} ms | Errors: {total_api_errors} | "
         f"Total Cost: ${total_cost:.5f}"
     )
     print("=" * 72)
@@ -410,6 +426,12 @@ def main() -> None:
                 stall_limit=args.stall_limit,
                 pace_realtime=(not args.no_pace),
                 use_gui=args.gui,
+                meta={
+                    "layout": args.layout,
+                    "use_probabilities": args.use_probabilities,
+                    "search_deadline_ms": args.search_deadline_ms,
+                    "max_nodes": args.max_nodes,
+                },
             )
             if out_path is not None:
                 with out_path.open("a", encoding="utf-8") as f:
@@ -424,7 +446,8 @@ def main() -> None:
                 f"dt={rec['mean_dt_ms']:5.2f}ms (p95={rec['p95_dt_ms']:5.2f}ms) | "
                 f"viol={rec['violation_pct']:4.1f}% | "
                 f"d={rec['mean_depth']:4.1f} | modes={rec['mode_counts']} | "
-                f"belief={rec['belief_acc_pct']:5.1f}% | calls={rec['api_calls']:2d}",
+                f"belief={rec['belief_acc_pct']:5.1f}% | calls={rec['api_calls']:2d}"
+                + (f" | err={rec['api_errors']}" if rec["api_errors"] > 0 else ""),
                 flush=True,
             )
             if args.verbose_calls:
