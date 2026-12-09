@@ -1,4 +1,4 @@
-"""B6/B7: classical real-time search baselines (paper limitation vi).
+"""B6/B7 classical real-time baselines (paper limitation vi) + E2T fair-budget control.
 
 The manuscript limitation "no Alpha-Beta, MCTS, or rule-based agent was evaluated"
 is addressed by two *real-time* classical agents that deliberately share the E6
@@ -8,18 +8,28 @@ strict full-depth commit) so the comparison isolates the search algorithm:
   * B6 — iterative-deepening Alpha-Beta with joint ghost min nodes;
   * B7 — real-time UCT (c = 1.414) with fast random rollouts.
 
+E2T answers a different reviewer objection ("E2 vs E6 is not a fair comparison"):
+it keeps E2's exact substrate (ModeFSM v1 + ManualHeuristicEvaluator, no flat
+Numba model, no pocket filter, no guard, no horizon pruning) and only replaces the
+fixed depth with strict full-depth iterative deepening under the same 22 ms /
+8,500-node envelope as E6.
+
 What these tests lock down:
-1. both agents are registered in the runner catalog and accept `--budget-mode
+1. every agent is registered in the runner catalog and accepts `--budget-mode
    time|nodes` (and therefore `--tick-ms 40`, which is a runner-level pacer);
 2. their decisions are legal CS188 actions;
 3. in `nodes` mode the decision trace is bit-identical across runs and does not
    branch on the wall clock (the P5 determinism contract);
 4. the new `step_ghosts_random` rollout helper is deterministic given its RNG state
    and never leaves a ghost on a wall cell;
-5. a real `--tick-ms 40` run completes with tick telemetry (time mode).
+5. a real `--tick-ms 40` run completes with tick telemetry (time mode);
+6. E2T honours its 22 ms deadline, discards partially searched depths, and carries
+   none of the E6/E7 mechanisms.
 """
 
+import gc
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -39,11 +49,20 @@ import ghostAgents  # noqa: E402
 import textDisplay  # noqa: E402
 
 import agents.classical_search as classical_module  # noqa: E402
+import agents.timed_fsm_expectimax as e2t_module  # noqa: E402
 from agents.classical_search import (  # noqa: E402
     B6AlphaBetaAgent,
     B7MCTSRealTimeAgent,
     mcts_rng_seed,
 )
+from agents.timed_fsm_expectimax import (  # noqa: E402
+    E2T_DEADLINE_S,
+    E2T_MAX_DEPTH,
+    E2T_NODE_BUDGET,
+    E2TimedFSMExpectimaxAgent,
+)
+from evaluator.manual_evaluator import ManualHeuristicEvaluator  # noqa: E402
+from fsm.mode_fsm import ModeFSM  # noqa: E402
 from engine.forward_model import (  # noqa: E402
     clone_flat_state,
     encode_berkeley_state,
@@ -279,3 +298,168 @@ def test_b6_runs_under_tick_pacing(isolated_results):
     # is machine-load dependent and is reported separately (P5).
     assert summary["tick_overrun_pct"] >= 0.0
     assert sum(len(ep["actions"]) for ep in traces) > 0
+
+
+# ---------------------------------------------------------------------------
+# 6. E2T: E2's rule-FSM expectimax under the *same* 22 ms budget as E6
+# ---------------------------------------------------------------------------
+# Reviewer objection: "E2 vs E6 compares a d=2 agent with an iterative-deepening
+# agent, so the difference may just be time spent, not method." E2T keeps E2's exact
+# substrate (ModeFSM v1 + ManualHeuristicEvaluator, no flat Numba model, no pocket
+# filter, no guard, no value-aware horizon pruning) and only swaps the fixed depth
+# for strict full-depth iterative deepening inside the E6 envelope (22 ms / 8,500
+# nodes). These tests lock down that contract.
+E2T_DEADLINE_MS = E2T_DEADLINE_S * 1000.0
+#: One poll interval is 8 nodes (~<1 ms here); the rest is OS preemption slack on a
+#: busy laptop. Measured overshoot on smallClassic/mediumClassic is 0.1-0.6 ms and
+#: 0.6-1.5 ms on the 4-ghost originalClassic.
+E2T_LATENCY_TOLERANCE_MS = 8.0
+
+
+def test_e2t_registered_with_e2_components_and_shared_budget():
+    catalog = get_agent_catalog()
+    meta = catalog["E2T"]
+    assert meta["id"] == "E2T_FSM_Expectimax_Timed22ms"
+    assert meta["category"] == "Expectimax Ablation"
+    assert "22.0 ms" in meta["budget"] and "8,500 nodes" in meta["budget"]
+    assert "Iterative Deepening" in meta["search"]
+
+    agent = meta["factory"]()
+    # Identical E2 decision substrate.
+    assert isinstance(agent.fsm, ModeFSM)
+    assert isinstance(agent.evaluator, ManualHeuristicEvaluator)
+    assert agent.fsm.__class__.__module__ == "fsm.mode_fsm"  # v1 rules, not v2
+    assert not hasattr(agent.fsm, "hysteresis")
+    assert agent.deadline_s == pytest.approx(0.022)
+    assert agent.max_depth == E2T_MAX_DEPTH == 8
+    assert agent.max_nodes_per_move == E2T_NODE_BUDGET == 8500
+
+    # E6/E7 contributions must not leak into the fair-budget control arm.
+    for attr in (
+        "unified_eval",
+        "layout",
+        "food_field",
+        "zobrist",
+        "guard",
+        "use_horizon_pruning",
+        "use_inference",
+        "use_tt",
+        "use_pondering",
+        "p_dir_vec",
+        "pool",
+    ):
+        assert not hasattr(agent, attr), f"E2T must not own E6/E7 component {attr!r}"
+
+
+def test_e2t_catalog_forwards_budget_mode_and_rejects_unknown_mode():
+    nodes_cat = get_agent_catalog(budget_mode="nodes")
+    time_cat = get_agent_catalog(budget_mode="time")
+    assert nodes_cat["E2T"]["budget"].endswith("(budget-mode=nodes)")
+    assert time_cat["E2T"]["budget"].endswith("(budget-mode=time)")
+    assert nodes_cat["E2T"]["factory"]().budget_mode == "nodes"
+    assert time_cat["E2T"]["factory"]().budget_mode == "time"
+
+    # Synchronous agent: both modes are supported (unlike E5).
+    validate_budget_mode(["E2T"], "nodes")
+    validate_budget_mode(["E2T"], "time")
+    with pytest.raises(ValueError):
+        E2TimedFSMExpectimaxAgent(budget_mode="cheap")
+
+
+@pytest.mark.parametrize(
+    "budget_mode,kwargs",
+    [("time", {}), ("nodes", {"max_nodes_per_move": NODE_BUDGET})],
+)
+def test_e2t_returns_legal_cs188_actions(budget_mode, kwargs):
+    game = _make_game()
+    agent = E2TimedFSMExpectimaxAgent(budget_mode=budget_mode, **kwargs)
+    agent.registerInitialState(game.state)
+
+    state = game.state
+    for _ in range(3):
+        legal = set(state.getLegalPacmanActions())
+        action = agent.get_action(state)
+        assert action in legal, f"E2T returned illegal action {action!r}"
+        assert action != "Stop"  # Stop is only legal when nothing else is
+        assert agent.nodes_expanded > 0
+        assert agent.last_completed_depth >= 1
+        state = state.generatePacmanSuccessor(action)
+
+
+def test_e2t_time_mode_stays_inside_the_22ms_envelope():
+    """Real-clock compliance on the layout where every branch is bulkiest per node."""
+    game = _make_game()
+    agent = E2TimedFSMExpectimaxAgent(budget_mode="time")
+    agent.registerInitialState(game.state)
+
+    latencies = []
+    state = game.state
+    for _ in range(5):
+        gc_was_enabled = gc.isenabled()
+        gc.disable()  # the runner also disables the GC around a measured decision
+        t0 = time.perf_counter()
+        action = agent.get_action(state)
+        latencies.append((time.perf_counter() - t0) * 1000.0)
+        if gc_was_enabled:
+            gc.enable()
+        assert agent.last_completed_depth >= 1
+        state = state.generatePacmanSuccessor(action)
+
+    assert max(latencies) <= E2T_DEADLINE_MS + E2T_LATENCY_TOLERANCE_MS, latencies
+    # Non-vacuous: the agent actually spends the envelope (a reflex agent would
+    # return in well under 1 ms and satisfy the bound trivially).
+    assert min(latencies) >= E2T_DEADLINE_MS * 0.5, latencies
+
+
+def test_e2t_discards_partial_deep_iteration_at_the_deadline(monkeypatch):
+    """A pass that does not finish inside 22 ms must not be committed.
+
+    Uses a 7 ms-per-read fake clock (same trick as the P5 tests) so the assertion is
+    deterministic: the reference arm is nodes mode with a 1-node budget, which can
+    only ever complete the guaranteed depth-1 pass.
+    """
+    game = _make_game()
+
+    ref = E2TimedFSMExpectimaxAgent(budget_mode="nodes", max_nodes_per_move=1)
+    ref.registerInitialState(game.state)
+    depth1_action = ref.get_action(game.state)
+    assert ref.last_completed_depth == 1
+    assert ref.timed_out is True  # budget already spent before depth 2 could start
+
+    monkeypatch.setattr(e2t_module, "time", JumpyTimeModule())
+    agent = E2TimedFSMExpectimaxAgent(budget_mode="time")
+    agent.registerInitialState(game.state)
+    action = agent.get_action(game.state)
+
+    assert agent.timed_out is True
+    assert agent.last_completed_depth == 1, "a partial depth-2 pass must be discarded"
+    assert action == depth1_action
+
+
+def test_e2t_nodes_mode_respects_shared_node_budget(isolated_results):
+    summary, traces = _run(E2TimedFSMExpectimaxAgent, max_steps=20)
+    nodes = [n for ep in traces for n in ep["nodes"]]
+    assert nodes
+    # The node counter is checked *before* expanding past the limit, so the worst
+    # case is exactly one node of overshoot (no 200-node floor is used here).
+    assert max(nodes) <= NODE_BUDGET + 1, nodes
+    # Non-vacuous: the deepened pass really runs into the cap.
+    assert max(nodes) > NODE_BUDGET // 2, nodes
+    # Pacing is a wall-clock protocol: off in nodes mode (P5).
+    assert summary["ticks_total"] == 0
+
+
+def test_e2t_nodes_mode_trace_is_reproducible_and_clock_independent(
+    monkeypatch, isolated_results
+):
+    summary1, trace1 = _run(E2TimedFSMExpectimaxAgent)
+    monkeypatch.setattr(e2t_module, "time", JumpyTimeModule())
+    summary2, trace2 = _run(E2TimedFSMExpectimaxAgent)
+
+    assert summary1["budget_mode"] == "nodes"
+    assert trace1 == trace2, "node-budget mode must not branch on wall-clock time"
+    assert len(trace1) == 1
+    assert len(trace1[0]["actions"]) > 5, "trace equality would be vacuous otherwise"
+    assert len(trace1[0]["actions"]) == len(trace1[0]["nodes"])
+    for key in ("win_rate_pct", "reward_mean", "steps_mean", "episodes"):
+        assert summary1[key] == summary2[key], key

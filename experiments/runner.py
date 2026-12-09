@@ -41,6 +41,7 @@ from evaluator.manual_evaluator import ManualHeuristicEvaluator
 from agents.baselines import RandomAgent, GreedyAgent, ReflexAgent, BehaviorTreeAgent
 from agents.fsm_expectimax import FSMGuidedExpectimaxAgent
 from agents.adaptive_expectimax import E3AdaptiveExpectimaxAgent, E4FastBoundedExpectimaxAgent
+from agents.timed_fsm_expectimax import E2TimedFSMExpectimaxAgent
 from agents.sync_topology_expectimax import E6SyncTopologyExpectimaxAgent
 from agents.classical_search import B6AlphaBetaAgent, B7MCTSRealTimeAgent
 
@@ -534,6 +535,23 @@ def get_agent_catalog(
                 evaluator=ManualHeuristicEvaluator(), depth=2, use_fsm=True
             ),
         },
+        # ------------------------------------------------------------------
+        # E2T: fair-budget control for the reviewer objection "E2 vs E6 is not a
+        # fair comparison". Exact E2 substrate (ModeFSM v1 + ManualHeuristicEvaluator,
+        # no flat Numba model / pocket filter / guard / horizon pruning); only the
+        # search schedule changes to strict full-depth iterative deepening under the
+        # E6 envelope (22 ms / 8,500 nodes).
+        # ------------------------------------------------------------------
+        "E2T": {
+            "id": "E2T_FSM_Expectimax_Timed22ms",
+            "category": "Expectimax Ablation",
+            "role": "Fair-Budget Control — E2's ModeFSM v1 + ManualHeuristicEvaluator given E6's 22 ms envelope",
+            "fsm": "Enabled (4-Mode Rule FSM + Root Soft Guidance)",
+            "evaluator": "ManualHeuristicEvaluator",
+            "search": "Strict Full-Depth Iterative Deepening (d=1..8, partial depth discarded)",
+            "budget": f"22.0 ms / 8,500 nodes strict full-depth commit (budget-mode={budget_mode})",
+            "factory": lambda: E2TimedFSMExpectimaxAgent(budget_mode=budget_mode),
+        },
         "E3": {
             "id": "E3_FSM_Adaptive_Expectimax",
             "category": "Main Contribution",
@@ -712,7 +730,7 @@ def print_session_header(args, catalog: dict):
 
 def print_agent_catalog_table(catalog: dict):
     widths = (4, 32, 22)
-    order = ["B1", "B2", "B3", "B4", "B5", "B6", "B7", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "L1"]
+    order = ["B1", "B2", "B3", "B4", "B5", "B6", "B7", "E1", "E2", "E2T", "E3", "E4", "E5", "E6", "E7", "L1"]
     rows = [(k, catalog[k]) for k in order if k in catalog]
     mech_width = max([len("Search / Decision Mechanism")] + [len(m["search"]) for _, m in rows])
     table_width = 2 + sum(widths) + 3 * len(widths) + mech_width

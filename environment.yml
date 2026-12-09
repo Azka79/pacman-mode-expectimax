@@ -1,0 +1,22 @@
+# Conda environment for the Pac-Man Topology-Bounded Expectimax benchmark.
+#
+#   conda env create -f environment.yml
+#   conda activate condaEnv
+#   python -m pytest tests -q
+#
+# Equivalent pip path: `python -m pip install -r requirements.txt`.
+name: condaEnv
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.10
+  - numpy>=1.26
+  - numba>=0.60
+  - scipy>=1.11
+  - pytest>=8.0
+  # CPU-affinity fallback on Windows/macOS (Linux uses os.sched_setaffinity).
+  - psutil>=5.9
+  - pip
+  # Nothing else is required. Optional extras (install after activating):
+  #   pip install "cma>=3.3"   # reference CMA-ES backend (NumPy fallback exists)
+  #   pip install laya         # only for the B5 / L1 semantic-router baselines

@@ -43,6 +43,7 @@ AGENT_ORDER = [
     ("E1_Expectimax_D2_NoFSM", "E1: Expectimax ($d=2$, No FSM)"),
     ("L1_Laya_ModeRouter_ExpectimaxD2", "L1: Laya-FSM + Expectimax ($d=2$)"),
     ("E2_FSM_Expectimax_D2", "E2: Rule-FSM + Expectimax ($d=2$)"),
+    ("E2T_FSM_Expectimax_Timed22ms", "E2T: Rule-FSM + Expectimax (ID, 22\\,ms)"),
     ("E3_FSM_Adaptive_Expectimax", "E3: Adaptive FSM-Expectimax"),
     ("E4_FSM_FastBounded_Expectimax", "E4: Fast Topology-Bounded"),
     ("E5_AsyncTopology_MultiCore_Edge", "E5: Async Multi-Core (v0)"),
