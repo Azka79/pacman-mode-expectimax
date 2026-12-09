@@ -42,3 +42,6 @@ _tmp_*
 *.tmp
 .vscode/
 .env
+
+# Abaikan seluruh hasil eksperimen dan grafik lokal
+results/
