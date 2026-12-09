@@ -1,2 +1,0 @@
-timestamp,git_hash,agent,layout,ghost_type,episodes,win_rate_pct,win_ci95_low,win_ci95_high,death_rate_pct,stall_rate_pct,reward_mean,reward_se,reward_median,steps_mean,steps_to_win_mean,steps_per_pellet_mean,revisit_ratio_mean,unique_ratio_mean,stall_steps_mean,dt_mean_ms,dt_p50_ms,dt_p95_ms,dt_p99_ms,dt_max_ms,total_violations,cpu_temp,throttled
-2026-11-15 14:53:06,unknown,E6_SyncTopology_Bounded_Expectimax,mediumClassic,random,10,100.0,72.25,100.0,0.0,0.0,2014.7,31.2,2082.0,175.3,175.3,1.807,0.0235,0.5781,27.3,9.618,9.472,14.385,20.542,42.186,1,N/A,N/A
