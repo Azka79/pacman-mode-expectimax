@@ -182,22 +182,6 @@ python benchmarks/generate_paper_assets.py \
 
 ---
 
-## Citation
-
-If you use this codebase or reference the Raspberry Pi 5 dual-rate architecture in your research, please cite:
-
-```bibtex
-@inproceedings{azka2026dualrate,
-  author    = {Azka, Nadiya},
-  title     = {Evaluating On-Device and Cloud {AI} Decision Models for Dual-Rate Real-Time Adversarial Search on {Raspberry Pi 5}},
-  booktitle = {Proceedings of the IEEE Conference},
-  year      = {2026},
-  note      = {Preprint / Camera-ready details to be updated}
-}
-```
-
----
-
 ## Acknowledgments
 
 * **Department of Electrical Engineering, Institut Teknologi Sepuluh Nopember (ITS)** for academic support throughout this research.
